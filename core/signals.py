@@ -1,0 +1,586 @@
+"""일봉 추세·사이클 기반 10대 유명 트레이더 전략별 현재 매수/매도 신호 및 기준가 계산."""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+from .backtest import compute_metrics
+from .cycles import weinstein_stage
+from .patterns import support_resistance, trend_template, trend_template_series
+from .strategies import run_strategy
+
+
+SIMPLE_STRATEGIES = [
+    {
+        "key": "weinstein",
+        "trader": "스탠 와인스타인",
+        "title": "상승 사이클(2단계) 추세 매매",
+        "style": "중기 추세",
+        "summary": "150일선 위로 올라서며 상승 추세(2단계)가 시작될 때 매수, 150일선 이탈 시 매도",
+    },
+    {
+        "key": "livermore",
+        "trader": "제시 리버모어",
+        "title": "50일 피벗 신고가 돌파",
+        "style": "중기 돌파",
+        "summary": "50일 최고가(피벗)를 거래량 1.3배 이상으로 돌파하면 매수, 20일선 이탈 또는 -8% 손절",
+    },
+    {
+        "key": "turtle",
+        "trader": "리처드 데니스 (터틀)",
+        "title": "20일 신고가 돌파 매매",
+        "style": "추세 돌파",
+        "summary": "최근 20일 최고가를 돌파하면 매수, 10일 최저가 이탈 또는 2ATR 하락 시 매도",
+    },
+    {
+        "key": "oneil",
+        "trader": "윌리엄 오닐",
+        "title": "신고가 모멘텀 (CAN SLIM 차트)",
+        "style": "주도주 모멘텀",
+        "summary": "52주 고점 -15% 이내·50일선 위 강세주가 거래량 1.5배 동반 20일 돌파 시 매수, -7% 손절/50일선 이탈 매도",
+    },
+    {
+        "key": "minervini",
+        "trader": "마크 미너비니",
+        "title": "주도주 정배열 돌파 매매",
+        "style": "성장주 스윙",
+        "summary": "장기 정배열(7가지 조건) 충족 후 거래량 동반 20일 고점 돌파 시 매수, 50일선 이탈/-8% 손절",
+    },
+    {
+        "key": "qullamaggie",
+        "trader": "크리스티안 쿨라매기",
+        "title": "급등 주도주 눌림 돌파",
+        "style": "단기 모멘텀",
+        "summary": "60일 저점 대비 +30% 이상 강한 주도주가 10/20EMA 위에서 5일 고점 돌파 시 매수, 10EMA 이탈 매도",
+    },
+    {
+        "key": "darvas",
+        "trader": "니콜라스 다바스",
+        "title": "좁은 박스권 돌파 매매",
+        "style": "박스 돌파",
+        "summary": "15일 박스 폭이 15% 이내로 좁혀진 뒤 거래량 동반 상단 돌파 시 매수, 박스 하단 이탈 매도",
+    },
+    {
+        "key": "rsi2",
+        "trader": "래리 코너스",
+        "title": "상승장 단기 눌림목 매수",
+        "style": "단기 스윙 · 고승률",
+        "summary": "200일선 위 상승 추세에서 단기 과매도(RSI 2일 < 10) 눌림 시 매수, 5일선 회복 시 매도",
+    },
+    {
+        "key": "bb_revert",
+        "trader": "존 볼린저",
+        "title": "볼린저 하단 과매도 반등",
+        "style": "역추세 · 박스권",
+        "summary": "종가가 볼린저 밴드 하단을 깨고 과매도되면 매수, 중심선(20일선) 회복 시 매도(-8% 손절)",
+    },
+    {
+        "key": "vol_breakout",
+        "trader": "래리 윌리엄스",
+        "title": "변동성 돌파 (1박 2일)",
+        "style": "초단기 스윙",
+        "summary": "5일선 위에서 '오늘 시가 + 어제 변동폭×0.5' 돌파 및 종가 유지 시 매수, 다음 날 시가 매도",
+    },
+]
+
+
+def _fmt_p(v: float, kr: bool) -> str:
+    if v is None or (isinstance(v, float) and np.isnan(v)):
+        return "-"
+    return f"{v:,.0f}원" if kr else f"${v:,.2f}"
+
+
+def _fmt_ret(r: float) -> str:
+    return f"{r * 100:+.1f}%"
+
+
+def _position_status(df: pd.DataFrame, trades: list, key: str) -> tuple[str, str, float | None]:
+    """현재 포지션 상태 반환: (status_code, 최근 거래 요약, 진입가)."""
+    n = len(df)
+    if not trades or key == "vol_breakout":
+        return "WAIT", "관망 중", None
+    last_t = trades[-1]
+    if last_t.reason == "보유중(평가)":
+        if last_t.entry_idx >= n - 2:
+            return "BUY_NOW", f"최근 진입 ({_fmt_ret(last_t.ret)})", last_t.entry_price
+        return "HOLD", f"보유 중 (진입가 대비 {_fmt_ret(last_t.ret)})", last_t.entry_price
+    if last_t.exit_idx >= n - 2:
+        return "SELL_NOW", f"최근 청산 ({last_t.reason}, {_fmt_ret(last_t.ret)})", None
+    return "WAIT", "관망 중", None
+
+
+GROWTH_THEMES = {
+    "반도체 · AI칩", "바이오 · 제약", "로봇 · 자동차", "2차전지 · 소재",
+    "AI · 반도체", "AI 소프트웨어 · 빅테크", "양자 · 로봇 · 자율주행",
+    "바이오 · 헬스케어", "원자력 · 전력 · 데이터센터",
+}
+
+
+def evaluate_daily_signals(
+    df: pd.DataFrame,
+    kr: bool,
+    fee: float = 0.0025,
+    macro: dict | None = None,
+    theme: str = "기타",
+) -> dict:
+    """일봉 DataFrame에 대해 10대 트레이더 전략 + 거시 경제 환경을 반영한 최종 매수/매도 판단 계산."""
+    n = len(df)
+    last = df.iloc[-1]
+    prev = df.iloc[-2] if n >= 2 else last
+    close = float(last["Close"])
+
+    st_df = weinstein_stage(df, 150, 20)
+    cur_stage = int(st_df["stage"].iloc[-1])
+    ma150 = float(st_df["ma"].iloc[-1]) if pd.notna(st_df["ma"].iloc[-1]) else np.nan
+
+    hh5 = float(df["High"].tail(5).max())
+    hh15 = float(df["High"].tail(15).max())
+    ll15 = float(df["Low"].tail(15).min())
+    hh20 = float(df["High"].tail(20).max())
+    ll10 = float(df["Low"].tail(10).min())
+    hh50 = float(df["High"].tail(50).max())
+    hi52 = float(df["High"].tail(252).max())
+    lo60 = float(df["Low"].tail(60).min())
+
+    sma5 = float(last["SMA5"]) if pd.notna(last.get("SMA5")) else np.nan
+    sma20 = float(last["SMA20"]) if pd.notna(last.get("SMA20")) else np.nan
+    sma50 = float(last["SMA50"]) if pd.notna(last.get("SMA50")) else np.nan
+    sma60 = float(last["SMA60"]) if pd.notna(last.get("SMA60")) else np.nan
+    sma200 = float(last["SMA200"]) if pd.notna(last.get("SMA200")) else np.nan
+    ema10 = float(last["EMA10"]) if pd.notna(last.get("EMA10")) else np.nan
+    ema20 = float(last["EMA20"]) if pd.notna(last.get("EMA20")) else np.nan
+    bb_low = float(last["BB_LOW"]) if pd.notna(last.get("BB_LOW")) else np.nan
+    bb_mid = float(last["BB_MID"]) if pd.notna(last.get("BB_MID")) else np.nan
+    rsi2 = float(last["RSI2"]) if pd.notna(last.get("RSI2")) else np.nan
+    atr14 = float(last["ATR14"]) if pd.notna(last.get("ATR14")) else np.nan
+    vol_ma20 = float(last["VOL_MA20"]) if pd.notna(last.get("VOL_MA20")) else np.nan
+    vol_now = float(last["Volume"])
+
+    tt = trend_template(df)
+    tt_now = bool(trend_template_series(df).iloc[-1])
+
+    cfg = {"fee": fee, "stop_pct": None, "eod_exit": False, "intraday": False, "interval": "1d"}
+    cards = []
+
+    for spec in SIMPLE_STRATEGIES:
+        key = spec["key"]
+        trades = run_strategy(key, df, cfg)
+        metrics = compute_metrics(df, trades, "1d")
+        status, note, entry_p = _position_status(df, trades, key)
+        action_guide = ""
+
+        if key == "weinstein":
+            prev_stage = int(st_df["stage"].iloc[-2]) if n >= 2 else cur_stage
+            if status in ("WAIT", "SELL_NOW") and cur_stage == 2 and prev_stage != 2:
+                status = "BUY_NOW"
+                note = "오늘 2단계(상승 추세) 진입 신호!"
+            elif status == "HOLD" and pd.notna(ma150) and close < ma150:
+                status = "SELL_NOW"
+                note = "150일선 이탈 → 매도 신호"
+
+            if status in ("BUY_NOW", "HOLD"):
+                action_guide = f"150일선({_fmt_p(ma150, kr)}) 아래로 내려가면 매도"
+            elif cur_stage == 2:
+                action_guide = f"현재 2단계 상승 중 · 150일선({_fmt_p(ma150, kr)}) 위 유지 시 긍정적"
+            else:
+                action_guide = f"150일선({_fmt_p(ma150, kr)}) 돌파 및 상승 전환 시 매수"
+
+        elif key == "livermore":
+            hh50_prev = float(df["High"].iloc[-51:-1].max()) if n > 51 else hh50
+            vol_ok = pd.notna(vol_ma20) and vol_now > 1.3 * vol_ma20
+            if status in ("WAIT", "SELL_NOW") and close > hh50_prev and vol_ok:
+                status = "BUY_NOW"
+                note = f"50일 피벗({_fmt_p(hh50_prev, kr)}) 거래량 돌파!"
+            elif status == "HOLD" and pd.notna(sma20) and close < sma20:
+                status = "SELL_NOW"
+                note = f"20일선({_fmt_p(sma20, kr)}) 이탈 → 매도"
+
+            if status in ("BUY_NOW", "HOLD"):
+                stop8 = (entry_p * 0.92) if entry_p else (close * 0.92)
+                action_guide = f"20일선({_fmt_p(sma20, kr)}) 이탈 또는 손절가({_fmt_p(stop8, kr)}) 시 매도"
+            else:
+                dist = (hh50 / close - 1) * 100
+                action_guide = f"50일 피벗 {_fmt_p(hh50, kr)} (+{max(dist, 0):.1f}%) 거래량 동반 돌파 시 매수"
+
+        elif key == "turtle":
+            hh20_prev = float(df["High"].iloc[-21:-1].max()) if n > 21 else hh20
+            ll10_prev = float(df["Low"].iloc[-11:-1].min()) if n > 11 else ll10
+            if status in ("WAIT", "SELL_NOW") and close > hh20_prev:
+                status = "BUY_NOW"
+                note = f"20일 고점({_fmt_p(hh20_prev, kr)}) 돌파!"
+            elif status == "HOLD" and close < ll10_prev:
+                status = "SELL_NOW"
+                note = f"10일 저점({_fmt_p(ll10_prev, kr)}) 이탈!"
+
+            if status in ("BUY_NOW", "HOLD"):
+                stop_atr = (entry_p - 2 * atr14) if (entry_p and pd.notna(atr14)) else (close - 2 * atr14)
+                stop_line = max(ll10, stop_atr) if pd.notna(stop_atr) else ll10
+                action_guide = f"10일 저점({_fmt_p(ll10, kr)}) 또는 손절가({_fmt_p(stop_line, kr)}) 이탈 시 매도"
+            else:
+                dist = (hh20 / close - 1) * 100
+                action_guide = f"20일 최고가 {_fmt_p(hh20, kr)} (+{max(dist, 0):.1f}%) 돌파 시 매수"
+
+        elif key == "oneil":
+            hh20_prev = float(df["High"].iloc[-21:-1].max()) if n > 21 else hh20
+            near_hi = close >= hi52 * 0.85
+            above50 = pd.notna(sma50) and close > sma50
+            vol_ok = pd.notna(vol_ma20) and vol_now > 1.5 * vol_ma20
+            if status in ("WAIT", "SELL_NOW") and near_hi and above50 and close > hh20_prev and vol_ok:
+                status = "BUY_NOW"
+                note = "52주 고점 근접 + 대량 거래 돌파!"
+            elif status == "HOLD" and pd.notna(sma50) and close < sma50:
+                status = "SELL_NOW"
+                note = f"50일선({_fmt_p(sma50, kr)}) 이탈 → 매도"
+
+            if status in ("BUY_NOW", "HOLD"):
+                stop7 = (entry_p * 0.93) if entry_p else (close * 0.93)
+                action_guide = f"50일선({_fmt_p(sma50, kr)}) 이탈 또는 -7% 손절({_fmt_p(stop7, kr)})"
+            elif near_hi and above50:
+                action_guide = f"신고가 근접! {_fmt_p(hh20, kr)} 대량거래(1.5배) 돌파 시 매수"
+            else:
+                gap52 = (close / hi52 - 1) * 100
+                action_guide = f"52주 고점 대비 {gap52:.1f}% · 50일선({_fmt_p(sma50, kr)}) 위 강세 전환 대기"
+
+        elif key == "minervini":
+            hh20_prev = float(df["High"].iloc[-21:-1].max()) if n > 21 else hh20
+            vol_ok = pd.notna(vol_ma20) and vol_now > 1.4 * vol_ma20
+            if status in ("WAIT", "SELL_NOW") and tt_now and close > hh20_prev and vol_ok:
+                status = "BUY_NOW"
+                note = "정배열 7/7 + 거래량 동반 돌파!"
+            elif status == "HOLD" and pd.notna(sma50) and close < sma50:
+                status = "SELL_NOW"
+                note = f"50일선({_fmt_p(sma50, kr)}) 이탈 → 매도"
+
+            if status in ("BUY_NOW", "HOLD"):
+                stop8 = (entry_p * 0.92) if entry_p else (close * 0.92)
+                action_guide = f"50일선({_fmt_p(sma50, kr)}) 이탈 또는 손절가({_fmt_p(stop8, kr)}) 시 매도"
+            elif tt["ok"]:
+                action_guide = f"추세 조건 7/7 충족! {_fmt_p(hh20, kr)} 거래량 돌파 시 매수"
+            else:
+                action_guide = f"주도주 정배열 조건 {tt['passed']}/7 충족 (7/7 만족 전까지 대기)"
+
+        elif key == "qullamaggie":
+            hh5_prev = float(df["High"].iloc[-6:-1].max()) if n > 6 else hh5
+            gain60 = (close / lo60 - 1) * 100 if lo60 > 0 else 0.0
+            ema_ok = pd.notna(ema10) and pd.notna(ema20) and ema10 > ema20 and close > ema10
+            vol_ok = pd.notna(vol_ma20) and vol_now > vol_ma20
+            if status in ("WAIT", "SELL_NOW") and gain60 >= 30 and ema_ok and close > hh5_prev and vol_ok:
+                status = "BUY_NOW"
+                note = f"60일 +{gain60:.0f}% 급등주 5일 고점 돌파!"
+            elif status == "HOLD" and pd.notna(ema10) and close < ema10:
+                status = "SELL_NOW"
+                note = f"10EMA({_fmt_p(ema10, kr)}) 이탈 → 매도"
+
+            if status in ("BUY_NOW", "HOLD"):
+                action_guide = f"10EMA({_fmt_p(ema10, kr)}) 종가 이탈 시 매도"
+            elif gain60 >= 30 and ema_ok:
+                action_guide = f"강세 모멘텀(+{gain60:.0f}%)! 5일 고점 {_fmt_p(hh5, kr)} 돌파 시 매수"
+            else:
+                action_guide = f"60일 저점 대비 +{gain60:.0f}% (강한 주도주 +30% & 10EMA 위 대기)"
+
+        elif key == "darvas":
+            hh15_prev = float(df["High"].iloc[-16:-1].max()) if n > 16 else hh15
+            ll15_prev = float(df["Low"].iloc[-16:-1].min()) if n > 16 else ll15
+            box_pct = (hh15_prev / ll15_prev - 1) * 100 if ll15_prev > 0 else 99.0
+            vol_ok = pd.notna(vol_ma20) and vol_now > vol_ma20
+            if status in ("WAIT", "SELL_NOW") and box_pct < 15 and close > hh15_prev and vol_ok:
+                status = "BUY_NOW"
+                note = f"좁은 박스({box_pct:.1f}%) 상단 돌파!"
+            elif status == "HOLD" and close < ll15_prev:
+                status = "SELL_NOW"
+                note = f"박스 하단({_fmt_p(ll15_prev, kr)}) 이탈 → 매도"
+
+            if status in ("BUY_NOW", "HOLD"):
+                action_guide = f"15일 박스 하단({_fmt_p(ll15, kr)}) 이탈 시 매도"
+            else:
+                cur_box = (hh15 / ll15 - 1) * 100 if ll15 > 0 else 99.0
+                if cur_box < 15:
+                    action_guide = f"좁은 박스({cur_box:.1f}%) 형성 중 · 상단 {_fmt_p(hh15, kr)} 돌파 시 매수"
+                else:
+                    action_guide = f"현재 박스 폭 {cur_box:.1f}% (15% 이내로 좁혀질 때까지 대기)"
+
+        elif key == "rsi2":
+            above200 = pd.notna(sma200) and close > sma200
+            if status in ("WAIT", "SELL_NOW") and above200 and pd.notna(rsi2) and rsi2 < 10:
+                status = "BUY_NOW"
+                note = f"200일선 위 단기 과매도(RSI2={rsi2:.1f}) → 매수!"
+            elif status == "HOLD" and pd.notna(sma5) and close > sma5:
+                status = "SELL_NOW"
+                note = f"5일선({_fmt_p(sma5, kr)}) 회복 → 차익 실현"
+
+            if status in ("BUY_NOW", "HOLD"):
+                action_guide = f"5일선({_fmt_p(sma5, kr)}) 위로 올라오면 매도"
+            elif not above200:
+                action_guide = f"200일선({_fmt_p(sma200, kr)}) 아래라 대기 중 (장기 하락 구간)"
+            else:
+                action_guide = f"현재 RSI(2)={rsi2:.0f} → 10 아래로 눌릴 때 매수 대기"
+
+        elif key == "bb_revert":
+            if status in ("WAIT", "SELL_NOW") and pd.notna(bb_low) and close < bb_low:
+                status = "BUY_NOW"
+                note = f"볼린저 하단({_fmt_p(bb_low, kr)}) 이탈 과매도 → 반등 매수!"
+            elif status == "HOLD" and pd.notna(bb_mid) and close > bb_mid:
+                status = "SELL_NOW"
+                note = f"볼린저 중심선({_fmt_p(bb_mid, kr)}) 회복 → 매도"
+
+            if status in ("BUY_NOW", "HOLD"):
+                stop8 = (entry_p * 0.92) if entry_p else (close * 0.92)
+                action_guide = f"중심선({_fmt_p(bb_mid, kr)}) 도달 시 익절 / 손절 {_fmt_p(stop8, kr)}"
+            else:
+                action_guide = f"하단 밴드 {_fmt_p(bb_low, kr)} 아래로 과매도 시 반등 매수"
+
+        elif key == "vol_breakout":
+            prev_rng = float(prev["High"] - prev["Low"])
+            today_target = float(last["Open"]) + 0.5 * prev_rng
+            prev_ma5 = float(prev["SMA5"]) if pd.notna(prev.get("SMA5")) else np.nan
+            ma5_ok = pd.notna(prev_ma5) and float(last["Open"]) >= prev_ma5
+            hit_today = ma5_ok and float(last["High"]) >= today_target and close >= today_target
+            next_rng = float(last["High"] - last["Low"])
+            if hit_today:
+                status = "BUY_NOW"
+                note = f"오늘 기준가({_fmt_p(today_target, kr)}) 돌파 유지 → 내일 시가 매도"
+                action_guide = "내일 장 시작 시가(시초가)에 매도"
+            elif not ma5_ok:
+                status = "WAIT"
+                note = f"시가가 5일선({_fmt_p(prev_ma5, kr)}) 아래라 진입 안 함"
+                action_guide = f"5일선({_fmt_p(sma5, kr)}) 위에서 시가 + {_fmt_p(0.5 * next_rng, kr)} 돌파 시 매수"
+            else:
+                status = "WAIT"
+                note = f"오늘 기준가 {_fmt_p(today_target, kr)} 미달"
+                action_guide = f"다음 거래일: 시가 + {_fmt_p(0.5 * next_rng, kr)} 돌파 시 매수"
+
+        cards.append(
+            {
+                **spec,
+                "status": status,
+                "note": note,
+                "action_guide": action_guide,
+                "trades": trades,
+                "metrics": metrics,
+            }
+        )
+
+    # 종합 판단 계산 (10대 트레이더 + 거시 경제 환경 반영)
+    n_buy = sum(1 for c in cards if c["status"] == "BUY_NOW")
+    n_hold = sum(1 for c in cards if c["status"] == "HOLD")
+    n_sell = sum(1 for c in cards if c["status"] == "SELL_NOW")
+
+    m_score = int(macro["score"]) if macro else 0
+    by_name = macro.get("by_name", {}) if macro else {}
+    tnx = by_name.get("미 10년물 금리")
+    vix = by_name.get("VIX (공포지수)")
+    fx = by_name.get("원/달러 환율")
+    high_rate = bool(tnx and tnx["last"] >= 4.75)
+    high_vix = bool(vix and vix["last"] >= 20)
+    high_fx = bool(kr and fx and fx["last"] >= 1400)
+    rate_sensitive = theme in GROWTH_THEMES
+
+    macro_notes: list[str] = []
+    if macro:
+        w_title = macro["weather"][0]
+        if m_score >= 25:
+            macro_notes.append(f"거시 환경 양호({w_title}) → 추세·돌파 신뢰도 높음")
+        elif m_score < -35:
+            macro_notes.append(f"거시 역풍({w_title}, {m_score:+d}점) → 보수적 기준 적용(소액·짧은 대응)")
+        elif m_score < -10:
+            macro_notes.append(f"거시 경계({w_title}, {m_score:+d}점) → 분할 매수·엄격한 손절 필요")
+        else:
+            macro_notes.append(f"거시 혼조({w_title}) → 종목 선별 대응")
+        if high_rate and rate_sensitive:
+            macro_notes.append(f"고금리(미10년물 {tnx['last']:.2f}%)로 성장/기술주 변동성 확대 유의")
+        if high_vix:
+            macro_notes.append(f"VIX {vix['last']:.1f} 경계 구간 → 손절선 타이트하게 관리")
+        if high_fx:
+            macro_notes.append(f"원/달러 {fx['last']:,.0f}원 고환율 → 외국인 수급 변동 유의")
+    macro_summary = " · ".join(macro_notes) if macro_notes else "거시 중립 기준"
+
+    if cur_stage == 4 and n_buy == 0:
+        verdict = (
+            "🔴 진입 금지 / 현금 보유",
+            "error",
+            "일봉이 4단계(하락 추세)입니다. 바닥을 예측해 먼저 사기보다 추세가 돌아설 때까지 쉬는 구간입니다.",
+        )
+    elif cur_stage == 4 and n_buy >= 1:
+        verdict = (
+            "🟡 하락장 단기 반등 신호 (매우 보수적)",
+            "warning",
+            f"일봉은 4단계(하락 추세)이나 {n_buy}개 전략에서 단기 반등 신호가 떴습니다. 추세 전환 전까지는 짧게만 대응하거나 관망하세요.",
+        )
+    elif m_score < -35 and n_buy >= 1:
+        if cur_stage == 2 and n_buy >= 2:
+            verdict = (
+                "🟢 거시 역풍 돌파 매수 (소액 분할)",
+                "success",
+                f"시장 거시 환경은 약세({m_score:+d}점)지만, 이 종목은 2단계 상승 추세에서 {n_buy}명의 트레이더가 동시 매수 신호를 보낸 강한 종목입니다. 평소 절반 이하 비중으로 분할 접근하세요.",
+            )
+        else:
+            verdict = (
+                "🟡 거시 역풍 속 단기 매수 신호 (비중 축소)",
+                "warning",
+                f"개별 차트에서 {n_buy}명의 매수 신호가 나왔으나, 현재 거시 환경이 약세({m_score:+d}점)라 추격 매수는 위험합니다. 소액·짧은 대응만 권장합니다.",
+            )
+    elif n_buy >= 2 or (cur_stage == 2 and n_buy >= 1):
+        extra = " 거시 경계 구간이므로 분할 매수와 손절 준수를 권장합니다." if m_score < -10 else ""
+        verdict = (
+            "🟢 매수 타이밍 포착",
+            "success",
+            f"10대 트레이더 중 {n_buy}명이 매수 신호, {n_hold}명이 보유 중입니다.{extra} 아래 전략별 기준가와 손절가를 확인하세요.",
+        )
+    elif n_sell >= 2 or (cur_stage == 3 and n_sell >= 1) or (m_score < -35 and n_sell >= 1):
+        verdict = (
+            "🟠 매도 / 비중 축소 고려",
+            "warning",
+            f"추세가 약해지며 {n_sell}개 전략에서 매도 신호가 나왔습니다. 거시 환경을 감안해 보유 중이라면 수익을 챙기거나 비중을 줄일 시점입니다.",
+        )
+    elif n_hold >= 3 or (cur_stage == 2 and n_hold >= 1):
+        if m_score < -35:
+            verdict = (
+                "🟡 상승 추세 보유 중 (거시 역풍 주의 · 일부 익절 고려)",
+                "warning",
+                f"종목은 2단계 상승({n_hold}명 보유)이나 거시 시장이 약세({m_score:+d}점)입니다. 수익 구간이라면 일부 분할 익절하며 손절선을 올려 잡으세요.",
+            )
+        else:
+            verdict = (
+                "🔵 상승 추세 보유 구간",
+                "info",
+                f"상승 추세(2단계)가 진행 중이며 {n_hold}개 전략이 보유 상태입니다. 신규 진입은 눌림목이나 돌파를 기다리세요.",
+            )
+    elif cur_stage == 1:
+        verdict = (
+            "⚪ 바닥 다지기 (관망)",
+            "info",
+            "하락을 멈추고 바닥을 다지는 1단계입니다. 150일선 위로 확실히 올라올 때까지 기다리는 것이 안전합니다.",
+        )
+    elif cur_stage == 3:
+        verdict = (
+            "🟡 고점권 주의 (신규 매수 자제)",
+            "warning",
+            "상승 힘이 둔화된 3단계(천장권)입니다. 신규 매수는 보수적으로 보고, 지지선 이탈 여부에 주의하세요.",
+        )
+    else:
+        verdict = (
+            "⚪ 관망 (뚜렷한 신호 없음)",
+            "info",
+            "현재 확실한 매수·매도 신호가 없습니다. 아래 전략별 '언제 사고 팔까' 기준 가격을 지켜보세요.",
+        )
+
+    levels = support_resistance(df)
+    sup = [l for l in levels if l["type"] == "지지"]
+    res = [l for l in levels if l["type"] == "저항"]
+    nearest_sup = max(sup, key=lambda l: l["price"]) if sup else None
+    nearest_res = min(res, key=lambda l: l["price"]) if res else None
+    stop_ref = close - 2 * atr14 if pd.notna(atr14) else close * 0.93
+
+    # 매수 관점 (단기/짧게 vs 스윙 vs 중장기 보유) & 대략적 전망
+    long_keys = {"weinstein", "minervini", "oneil", "livermore"}
+    swing_keys = {"turtle", "darvas", "qullamaggie"}
+    short_keys = {"rsi2", "bb_revert", "vol_breakout"}
+    buy_keys = {c["key"] for c in cards if c["status"] == "BUY_NOW"}
+    hold_keys = {c["key"] for c in cards if c["status"] == "HOLD"}
+    active_keys = buy_keys | hold_keys
+    atr_pct = (atr14 / close * 100) if pd.notna(atr14) and close > 0 else 2.0
+
+    if cur_stage == 4 and not buy_keys:
+        horizon_short = "관망"
+        horizon_tag = "⏸ 관망 (진입 보류)"
+        horizon_reason = "일봉 4단계(하락 추세) 구간입니다. 바닥을 미리 잡기보다 150일선 회복 등 추세 전환을 확인한 뒤 접근하세요."
+    elif cur_stage == 2 and (bool(active_keys & long_keys) or tt["ok"]):
+        if m_score < -35:
+            horizon_short = "스윙"
+            horizon_tag = "🌊 스윙 · 분할 보유 (거시 약세 반영)"
+            horizon_reason = (
+                "개별 차트는 2단계 상승 주도주지만 현재 거시 환경이 약세입니다. "
+                "무작정 길게 버티기보다 소액 분할로 접근하고 20일선·50일선 기준으로 수익을 지키며 대응하세요."
+            )
+        else:
+            horizon_short = "중장기"
+            horizon_tag = "🌳 중장기 추세 보유 (수주 ~ 수개월)"
+            horizon_reason = (
+                "일봉 2단계 상승 추세와 중장기 추세·주도주 조건이 맞물려 있습니다. "
+                "50일선·150일선이 깨지지 않는 한 추세를 길게 끌고 가는 관점이 유리합니다."
+            )
+    elif buy_keys and buy_keys.issubset(short_keys):
+        horizon_short = "단기(짧게)"
+        horizon_tag = "⚡ 단기 · 짧게 대응 (1 ~ 5일)"
+        if cur_stage == 2 and m_score >= -10:
+            horizon_reason = (
+                "상승 추세 속 단기 눌림·변동성 돌파 신호입니다. "
+                "5일선 회복이나 단기 반등(+3~7%) 구간에서 1차 수익을 챙기고, 일부만 추세로 가져가세요."
+            )
+        else:
+            horizon_reason = (
+                "거시 환경이 불안정하거나 장기 상승 추세(2단계)가 미확정인 상태의 단기 반등·돌파 신호입니다. "
+                "길게 보유하기보다 짧게 끊어 치고 손절가를 엄격히 지키는 대응이 안전합니다."
+            )
+    elif bool(active_keys & swing_keys) or (cur_stage in (1, 2, 3) and bool(buy_keys)):
+        if cur_stage == 3 or atr_pct >= 5.5 or m_score < -35:
+            horizon_short = "단기~스윙"
+            horizon_tag = "⚡ 단기~스윙 짧게 대응 (3일 ~ 2주)"
+            horizon_reason = (
+                "돌파 신호가 나왔으나 거시 약세·고점권(3단계) 또는 높은 변동성 구간입니다. "
+                "중장기 보유보다는 10~20일선 이탈 전까지 짧게 수익을 챙기는 전략이 안전합니다."
+            )
+        else:
+            horizon_short = "스윙"
+            horizon_tag = "🌊 스윙 대응 (1 ~ 4주)"
+            horizon_reason = (
+                "돌파·추세 파동을 노리는 스윙 구간입니다. "
+                "10~20일선(또는 직전 저점) 이탈 전까지 보유하며 저항선 부근에서 분할 익절하세요."
+            )
+    elif cur_stage == 2:
+        if m_score < -35:
+            horizon_short = "스윙"
+            horizon_tag = "🌊 스윙 관망 (거시 약세 · 눌림 대기)"
+            horizon_reason = (
+                "개별 추세(2단계)는 좋으나 거시 시장이 약세입니다. 보유 중이면 수익 방어, "
+                "신규 진입은 거시 안정이나 확실한 눌림목까지 기다리세요."
+            )
+        else:
+            horizon_short = "중장기"
+            horizon_tag = "🌳 중장기 보유 · 눌림 대기"
+            horizon_reason = (
+                "일봉 2단계 상승 추세는 살아 있습니다. 보유 중이면 50일선 기준으로 중장기 유지, "
+                "신규 매수는 눌림목이나 돌파 신호를 기다리세요."
+            )
+    else:
+        horizon_short = "관망"
+        horizon_tag = "⏸ 관망 (방향 확인 후 진입)"
+        horizon_reason = "아직 뚜렷한 상승 추세나 매수 신호가 없습니다. 150일선 돌파 또는 매수 신호 출현 후 진입하세요."
+
+    # 거시 변동성이 크면 손절 기준을 1.5ATR로 더 타이트하게 안내
+    if high_vix or m_score < -35:
+        stop_ref = close - 1.5 * atr14 if pd.notna(atr14) else close * 0.95
+
+    stop_pct = (stop_ref / close - 1) * 100
+    stop_lbl = "1.5ATR(거시경계)" if (high_vix or m_score < -35) else "2ATR"
+    if nearest_res:
+        outlook_line = (
+            f"상승 시 1차 목표(저항선) {_fmt_p(nearest_res['price'], kr)} ({nearest_res['dist_pct']:+.1f}%) · "
+            f"이탈 시 방어({stop_lbl}) {_fmt_p(stop_ref, kr)} ({stop_pct:.1f}%)"
+        )
+    else:
+        target_est = close + 3 * atr14 if pd.notna(atr14) else close * 1.1
+        t_pct = (target_est / close - 1) * 100
+        outlook_line = (
+            f"상방 저항 없음(신고가 영역 · 1차 참고 목표 {_fmt_p(target_est, kr)}, +{t_pct:.1f}%) · "
+            f"이탈 시 방어({stop_lbl}) {_fmt_p(stop_ref, kr)} ({stop_pct:.1f}%)"
+        )
+
+    return {
+        "stage": cur_stage,
+        "stage_df": st_df,
+        "cards": cards,
+        "verdict": verdict,
+        "nearest_sup": nearest_sup,
+        "nearest_res": nearest_res,
+        "stop_ref": stop_ref,
+        "stop_label": stop_lbl,
+        "macro_summary": macro_summary,
+        "ma": {"20": sma20, "60": sma60, "150": ma150},
+        "horizon": {
+            "short": horizon_short,
+            "tag": horizon_tag,
+            "reason": horizon_reason,
+            "outlook": outlook_line,
+        },
+    }
