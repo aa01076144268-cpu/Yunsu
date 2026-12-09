@@ -15,7 +15,8 @@ from core.data import (KR_STOCKS, KR_THEMES, US_STOCKS, US_THEMES,
                        market_session_status, market_snapshot, resolve_ticker,
                        theme_of)
 from core.indicators import add_indicators
-from core.macro import analyze_macro, fetch_market_news
+from core.macro import (analyze_macro, build_post_release_brief,
+                        fetch_fred_releases, fetch_market_news)
 from core.scanner import fetch_base_histories, scan_with_realtime
 from core.signals import evaluate_daily_signals
 
@@ -158,7 +159,17 @@ def c_market():
 
 @st.cache_data(ttl=30, show_spinner=False)
 def c_macro():
-    return analyze_macro(include_news=False)
+    return analyze_macro(include_news=False, include_releases=False)
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def c_macro_detail():
+    return analyze_macro(include_news=False, include_releases=True)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def c_fred_releases():
+    return fetch_fred_releases()
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -562,6 +573,7 @@ bar_d.toggle("🌙 야간모드", key="dark_mode")
 live_auto = bar_m.toggle("⚡ 30초 자동갱신", value=False, key="live_auto")
 if bar_r.button("🔄 갱신", key="global_refresh", width="stretch"):
     c_macro.clear()
+    c_macro_detail.clear()
     c_scan.clear()
     c_load.clear()
     c_load_tf.clear()
@@ -707,13 +719,17 @@ def render_recommender():
 def render_macro():
     h1, h2 = st.columns([3.5, 1])
     h1.subheader("전체 시장 분위기 & 경제 지표 전망")
-    h1.caption("코스피·코스닥·나스닥, 금리, 공포지수(VIX), 환율, 금·유가 흐름을 모아 한동안 시장이 어떨지 쉽게 정리해 드립니다.")
+    h1.caption("실제 발표된 미국 주요 경제 지표(연준 공식 데이터)와 발표 이후 금융시장의 실제 반응, 향후 전망 및 실전 대응 전략을 정리합니다.")
     if h2.button("시장 지표 새로고침", type="primary", width="stretch"):
         c_macro.clear()
+        c_macro_detail.clear()
+        c_fred_releases.clear()
         c_macro_news.clear()
 
-    with st.spinner("시장 지표를 불러오는 중..."):
-        m = c_macro()
+    with st.spinner("경제 지표와 최신 시장 반응을 분석하는 중..."):
+        m = c_macro_detail()
+        releases = c_fred_releases()
+        brief = build_post_release_brief(m["by_name"], m.get("reaction", {}), releases, m["score"])
 
     w_title, w_level, w_outlook, w_cash = m["weather"]
     banner_fn = {"success": st.success, "warning": st.warning, "error": st.error, "info": st.info}[w_level]
@@ -723,15 +739,53 @@ def render_macro():
         f"**추천 현금 · 주식 비중**: {w_cash}"
     )
 
-    st.markdown("### 한동안 시장 전망 요약")
+    # 1. 실제 발표된 최근 주요 경제 지표 (미국 연준 FRED 공식 수치)
+    st.markdown("### 📊 최근 실제 발표된 주요 경제 지표")
+    if releases:
+        r_cols = st.columns(len(releases))
+        for col, r in zip(r_cols, releases):
+            with col.container(border=True):
+                st.caption(f"{r['name']} ({r['date']} 기준)")
+                st.markdown(f"### {r['val_str']}")
+                st.caption(r["delta_str"])
+                st.markdown(f"**{r['status']}**")
+    else:
+        st.caption("공식 경제 지표 데이터를 일시적으로 불러오지 못했습니다. 아래 실시간 채권·증시 지표로 분석합니다.")
+
+    # 2. 지표 발표 이후 현재 시장 상황 분석
+    st.markdown("### 🔍 지표 발표 이후 현재 시장 상황 분석")
     with st.container(border=True):
-        for b in m["bullets"]:
-            st.markdown(f"- {b}")
+        for line in brief["post_analysis"]:
+            st.markdown(f"- {line}")
         for cp in m["checkpoints"]:
             st.markdown(f"- {cp}")
-        st.caption(f"기준 시각: {m['updated_at']} · 지수·금리·환율·원자재 추세 기반 자동 정리")
+        st.caption(f"기준 시각: {m['updated_at']} · 발표된 경제 지표와 이후 채권금리·증시·자금 이동·환율의 실제 움직임을 결합해 분석")
 
-    st.markdown("### 한눈에 보는 핵심 시장 지표")
+    # 3. 이후 전망 (단기 / 중기 + 반전 체크포인트)
+    st.markdown("### 🔭 이후 시장 전망 & 분위기 반전 체크포인트")
+    o1, o2 = st.columns(2)
+    with o1.container(border=True):
+        st.markdown("#### 단기 전망 (향후 1 ~ 2주)")
+        st.markdown(brief["short_outlook"])
+        st.markdown("#### 중기 전망 (향후 1 ~ 3개월)")
+        st.markdown(brief["mid_outlook"])
+    with o2.container(border=True):
+        st.markdown("#### ✅ 시장 분위기가 좋아지려면 확인할 신호")
+        st.caption("아래 조건들이 하나씩 충족될수록 주식 비중을 다시 늘리기 좋은 환경으로 바뀝니다.")
+        for ck in brief["checkpoints_turn"]:
+            st.markdown(f"- {ck}")
+
+    # 4. 현재 시장 맞춤 실전 대응 전략 (4카드)
+    st.markdown("### 🛡️ 현재 시장 맞춤 실전 대응 전략")
+    pb_cols = st.columns(4)
+    for col, (title, headline, desc) in zip(pb_cols, brief["playbook"]):
+        with col.container(border=True):
+            st.markdown(f"**{title}**")
+            st.markdown(f"##### {headline}")
+            st.caption(desc)
+
+    # 5. 한눈에 보는 핵심 시장 지표 10선
+    st.markdown("### 📈 한눈에 보는 핵심 시장 지표")
     items = m["items"]
     for i in range(0, len(items), 5):
         cols = st.columns(5)
@@ -746,14 +800,15 @@ def render_macro():
                 help="20일 평균선 위(양호)" if it["above_ma20"] else "20일 평균선 아래(약세)",
             )
 
+    # 6. 주요 경제 지표 발표 시 주가 영향 가이드 + 글로벌 뉴스
     col_l, col_r = st.columns([1.3, 1])
     with col_l:
-        st.markdown("### 주요 경제 지표 발표 시 주가 영향 가이드")
+        st.markdown("### 📅 주요 경제 지표 발표 시 주가 영향 가이드")
         st.caption("미국 물가·금리·고용 발표 전후에는 주가가 크게 흔들릴 수 있으니 무리한 진입을 피하세요.")
         st.dataframe(pd.DataFrame(m["events"]), hide_index=True, width="stretch")
 
     with col_r:
-        st.markdown("### 글로벌 시장 주요 뉴스")
+        st.markdown("### 📰 글로벌 시장 주요 뉴스")
         news_items = c_macro_news()
         if news_items:
             for n in news_items:
