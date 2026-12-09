@@ -1,4 +1,4 @@
-"""📈 쉬운 주식 일봉 사이클 · 10대 트레이더 매수/매도 타이밍 · 유망 테마 분석기 (Streamlit)."""
+"""SignalDesk — 글로벌 주식 퀀트 시그널 · 섹터 로테이션 · 거시 애널리틱스 (Streamlit)."""
 from __future__ import annotations
 
 import datetime as dt
@@ -20,51 +20,113 @@ from core.scanner import fetch_base_histories, scan_with_realtime
 from core.signals import evaluate_daily_signals
 
 st.set_page_config(
-    page_title="주식 10대 트레이더 · 유망 테마 분석기",
-    page_icon="📈",
+    page_title="SignalDesk · 글로벌 퀀트 시그널 & 섹터 애널리틱스",
+    page_icon="📊",
     layout="wide",
     initial_sidebar_state="collapsed",
 )
 
-st.markdown(
-    """
-    <style>
-    .block-container { padding-top: 3.8rem !important; padding-bottom: 2.5rem; }
-    @media (max-width: 768px) {
-        .block-container { padding-left: 0.75rem; padding-right: 0.75rem; padding-top: 4.2rem !important; }
-        div[data-testid="stMetricValue"] { font-size: 1.2rem; }
-    }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
-
-UP, DOWN = "#f04452", "#3182f6"  # 토스증권 스타일: 상승 레드, 하락 블루
-
-CHART_RANGES = {
-    "1개월": 22,
-    "3개월": 65,
-    "6개월": 130,
-    "1년": 252,
-    "2년": 520,
-}
+UP, DOWN = "#f04452", "#3182f6"  # 한국식 상승 레드 / 하락 블루
 
 STATUS_BADGE = {
-    "BUY_NOW": "🟢 매수 신호",
-    "HOLD": "📈 보유 중",
-    "SELL_NOW": "🔴 매도 신호",
-    "WAIT": "⏸ 관망 (대기)",
+    "BUY_NOW": "🟢 매수 시그널",
+    "HOLD": "🔵 포지션 유지",
+    "SELL_NOW": "🔴 매도 시그널",
+    "WAIT": "⚪ 대기",
 }
 
 PERIOD_OPTIONS = {
     "1년": "1y",
-    "2년 (추천)": "2y",
+    "2년": "2y",
     "5년": "5y",
 }
+
+DAILY_RANGES = {"1개월": 22, "3개월": 65, "6개월": 130, "1년": 252, "2년": 520}
+WEEKLY_RANGES = {"1년": 52, "2년": 104, "5년": 260}
+INTRADAY_OPTS = {
+    "1분": ("1m", "5d"),
+    "5분": ("5m", "1mo"),
+    "15분": ("15m", "1mo"),
+    "30분": ("30m", "1mo"),
+    "60분": ("60m", "3mo"),
+}
+CHART_VIEWS = ["영역", "라인", "캔들", "바(OHLC)", "하이킨아시"]
 
 
 def now_kst_str() -> str:
     return dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).strftime("%H:%M:%S")
+
+
+def inject_theme_css(dark: bool):
+    if dark:
+        st.markdown(
+            """
+            <style>
+            .stApp, [data-testid="stAppViewContainer"] {
+                background-color: #0d1117 !important;
+                color: #e6edf3 !important;
+            }
+            [data-testid="stHeader"] {
+                background-color: rgba(13, 17, 23, 0.92) !important;
+            }
+            [data-testid="stSidebar"], [data-testid="stSidebarContent"] {
+                background-color: #161b22 !important;
+                color: #e6edf3 !important;
+            }
+            .stMarkdown, .stMarkdown p, .stMarkdown li, .stMarkdown h1, .stMarkdown h2, .stMarkdown h3, .stMarkdown h4,
+            label, [data-testid="stWidgetLabel"] p, [data-testid="stMetricLabel"] p, [data-testid="stMetricValue"] {
+                color: #e6edf3 !important;
+            }
+            [data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p {
+                color: #8b949e !important;
+            }
+            div[data-testid="stVerticalBlockBorderWrapper"] {
+                background-color: #161b22 !important;
+                border-color: #30363d !important;
+            }
+            [data-testid="stExpander"] {
+                background-color: #161b22 !important;
+                border-color: #30363d !important;
+            }
+            [data-testid="stExpander"] summary, [data-testid="stExpander"] summary p {
+                color: #e6edf3 !important;
+            }
+            button[kind="secondary"] {
+                background-color: #21262d !important;
+                color: #e6edf3 !important;
+                border: 1px solid #30363d !important;
+            }
+            button[kind="secondary"]:hover {
+                background-color: #30363d !important;
+                border-color: #58a6ff !important;
+            }
+            input, textarea, [data-baseweb="select"] > div {
+                background-color: #0d1117 !important;
+                color: #e6edf3 !important;
+                border-color: #30363d !important;
+            }
+            .block-container { padding-top: 3.8rem !important; padding-bottom: 2.5rem; }
+            @media (max-width: 768px) {
+                .block-container { padding-left: 0.75rem; padding-right: 0.75rem; padding-top: 4.2rem !important; }
+                div[data-testid="stMetricValue"] { font-size: 1.2rem; }
+            }
+            </style>
+            """,
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown(
+            """
+            <style>
+            .block-container { padding-top: 3.8rem !important; padding-bottom: 2.5rem; }
+            @media (max-width: 768px) {
+                .block-container { padding-left: 0.75rem; padding-right: 0.75rem; padding-top: 4.2rem !important; }
+                div[data-testid="stMetricValue"] { font-size: 1.2rem; }
+            }
+            </style>
+            """,
+            unsafe_allow_html=True,
+        )
 
 
 # ============================ 데이터 캐시 ============================
@@ -82,6 +144,11 @@ def c_name(tk: str):
 def c_load(tk: str, period: str):
     fetch_p = "2y" if period == "1y" else period
     return fetch_ohlcv(tk, interval="1d", period=fetch_p, live_kr=True, live_us=True)
+
+
+@st.cache_data(ttl=25, show_spinner=False)
+def c_load_tf(tk: str, interval: str, period: str):
+    return fetch_ohlcv(tk, interval=interval, period=period, live_kr=False, live_us=False)
 
 
 @st.cache_data(ttl=60, show_spinner=False)
@@ -129,37 +196,61 @@ def stage_runs(stage: pd.Series):
     return runs
 
 
-def build_simple_chart(
+def _heikin_ashi(df: pd.DataFrame) -> pd.DataFrame:
+    ha_c = (df["Open"] + df["High"] + df["Low"] + df["Close"]) / 4.0
+    o_vals = df["Open"].to_numpy(float)
+    c_vals = df["Close"].to_numpy(float)
+    hac = ha_c.to_numpy(float)
+    hao = np.empty(len(df), dtype=float)
+    hao[0] = (o_vals[0] + c_vals[0]) / 2.0
+    for i in range(1, len(df)):
+        hao[i] = (hao[i - 1] + hac[i - 1]) / 2.0
+    ha_o = pd.Series(hao, index=df.index)
+    ha_h = pd.concat([df["High"], ha_o, ha_c], axis=1).max(axis=1)
+    ha_l = pd.concat([df["Low"], ha_o, ha_c], axis=1).min(axis=1)
+    return pd.DataFrame({"Open": ha_o, "High": ha_h, "Low": ha_l, "Close": ha_c}, index=df.index)
+
+
+def build_chart(
     view: pd.DataFrame,
-    stage_slice: pd.Series,
-    trades: list,
-    offset: int,
     tk: str,
-    sup: dict | None,
-    res: dict | None,
+    chart_view: str = "영역",
+    intraday: bool = False,
+    dark: bool = False,
+    stage_slice: pd.Series | None = None,
+    trades: list | None = None,
+    offset: int = 0,
+    sup: dict | None = None,
+    res: dict | None = None,
     show_bg: bool = True,
     plan_overlay: dict | None = None,
-    chart_style: str = "line",
     allow_zoom: bool = False,
 ):
-    """토스증권 스타일 모바일 친화적 차트 (기본 줌 잠금, 우측 Y축, 최고/최저가 표시)."""
+    """멀티 뷰(영역·라인·캔들·OHLC·하이킨아시) & 멀티 타임프레임(분봉·일봉·주봉) 차트."""
     n = len(view)
     x = np.arange(n)
-    labels = [t.strftime("%Y.%m.%d") for t in view.index]
+    labels = [t.strftime("%m.%d %H:%M") if intraday else t.strftime("%Y.%m.%d") for t in view.index]
     kr = is_korean(tk)
     p_fmt = ",.0f" if kr else ",.2f"
     prefix = "" if kr else "$"
     suffix = "원" if kr else ""
 
+    bg = "#0d1117" if dark else "#ffffff"
+    grid_c = "rgba(255,255,255,0.07)" if dark else "rgba(0,0,0,0.05)"
+    tick_c = "#8b949e" if dark else "#6b7684"
+    text_c = "#e6edf3" if dark else "#191f28"
+    hover_bg = "rgba(22,27,34,0.96)" if dark else "rgba(255,255,255,0.96)"
+    hover_bd = "#30363d" if dark else "#e5e8eb"
+
     is_up_period = float(view["Close"].iloc[-1]) >= float(view["Close"].iloc[0])
     main_color = UP if is_up_period else DOWN
-    fill_color = "rgba(240,68,82,0.10)" if is_up_period else "rgba(49,130,246,0.10)"
+    fill_color = "rgba(240,68,82,0.12)" if is_up_period else "rgba(49,130,246,0.12)"
 
     fig = make_subplots(
         rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.04, row_heights=[0.80, 0.20]
     )
 
-    if show_bg:
+    if show_bg and stage_slice is not None and not intraday:
         for s, e, sg in stage_runs(stage_slice):
             if sg == 0:
                 continue
@@ -168,22 +259,20 @@ def build_simple_chart(
                 line_width=0, layer="below", row=1, col=1,
             )
 
-    if chart_style == "line":
-        # 토스 스타일 깔끔한 영역 채움 라인차트
+    if chart_view in ("영역", "라인"):
         fig.add_trace(
             go.Scatter(
                 x=x,
                 y=view["Close"],
                 mode="lines",
                 name="종가",
-                line=dict(color=main_color, width=2.4),
-                fill="tozeroy",
-                fillcolor=fill_color,
+                line=dict(color=main_color, width=2.2),
+                fill="tozeroy" if chart_view == "영역" else None,
+                fillcolor=fill_color if chart_view == "영역" else None,
                 hovertemplate=f"종가: {prefix}%{{y:{p_fmt}}}{suffix}<extra></extra>",
             ),
             row=1, col=1,
         )
-        # 기간 최고가 / 최저가 포인트 & 라벨 (토스 스타일)
         hi_i = int(np.argmax(view["High"].to_numpy()))
         lo_i = int(np.argmin(view["Low"].to_numpy()))
         hi_v = float(view["Close"].iloc[hi_i])
@@ -194,139 +283,144 @@ def build_simple_chart(
                 y=[hi_v, lo_v],
                 mode="markers+text",
                 showlegend=False,
-                marker=dict(size=7, color=[UP, DOWN], line=dict(width=1.5, color="white")),
+                marker=dict(size=7, color=[UP, DOWN], line=dict(width=1.5, color=bg)),
                 text=[f"최고 {fmt_price(hi_v, tk)}", f"최저 {fmt_price(lo_v, tk)}"],
                 textposition=["top center", "bottom center"],
-                textfont=dict(size=11, color="#4e5968"),
+                textfont=dict(size=11, color=tick_c),
                 hoverinfo="skip",
             ),
             row=1, col=1,
         )
-        # 60일·150일 핵심 추세선만 은은하게
-        for col, name, color in (("SMA20", "20일선", "#ff9800"), ("SMA150", "150일선", "#8b95a1")):
-            if col in view and view[col].notna().any():
-                fig.add_trace(
-                    go.Scatter(
-                        x=x, y=view[col], name=name, line=dict(color=color, width=1.1, dash="dot"),
-                        hovertemplate=f"{name}: {prefix}%{{y:{p_fmt}}}{suffix}<extra></extra>",
-                    ),
-                    row=1, col=1,
-                )
-    else:
+    elif chart_view == "캔들":
         fig.add_trace(
             go.Candlestick(
                 x=x, open=view["Open"], high=view["High"], low=view["Low"], close=view["Close"],
-                name="일봉", increasing_line_color=UP, decreasing_line_color=DOWN,
+                name="캔들", increasing_line_color=UP, decreasing_line_color=DOWN,
                 increasing_fillcolor=UP, decreasing_fillcolor=DOWN,
             ),
             row=1, col=1,
         )
-        for col, name, color, width in (
-            ("SMA20", "20일선", "#ffb300", 1.3),
-            ("SMA60", "60일선", "#00b894", 1.3),
-            ("SMA150", "150일선", "#6d4c41", 1.7),
-        ):
-            if col in view and view[col].notna().any():
-                fig.add_trace(
-                    go.Scatter(
-                        x=x, y=view[col], name=name, line=dict(color=color, width=width),
-                        hovertemplate=f"{name}: {prefix}%{{y:{p_fmt}}}{suffix}<extra></extra>",
-                    ),
-                    row=1, col=1,
-                )
+    elif chart_view == "바(OHLC)":
+        fig.add_trace(
+            go.Ohlc(
+                x=x, open=view["Open"], high=view["High"], low=view["Low"], close=view["Close"],
+                name="OHLC", increasing_line_color=UP, decreasing_line_color=DOWN,
+            ),
+            row=1, col=1,
+        )
+    else:  # 하이킨아시
+        ha = _heikin_ashi(view)
+        fig.add_trace(
+            go.Candlestick(
+                x=x, open=ha["Open"], high=ha["High"], low=ha["Low"], close=ha["Close"],
+                name="하이킨아시", increasing_line_color=UP, decreasing_line_color=DOWN,
+                increasing_fillcolor=UP, decreasing_fillcolor=DOWN,
+            ),
+            row=1, col=1,
+        )
 
-    # 현재가 수평 기준선 (토스 스타일)
+    # 이동평균 / 분봉 VWAP 오버레이
+    if intraday:
+        ma_specs = [("VWAP", "VWAP", "#00bcd4", 1.8), ("EMA9", "EMA9", "#ffb300", 1.2), ("EMA20", "EMA20", "#a855f7", 1.2)]
+    else:
+        ma_specs = [("SMA20", "20선", "#ffb300", 1.2), ("SMA60", "60선", "#10b981", 1.2), ("SMA150", "150선", "#94a3b8", 1.6)]
+    for col, nm, clr, wd in ma_specs:
+        if col in view and view[col].notna().any():
+            fig.add_trace(
+                go.Scatter(
+                    x=x, y=view[col], name=nm,
+                    line=dict(color=clr, width=wd, dash="dot" if chart_view in ("영역", "라인") and col != "VWAP" else None),
+                    hovertemplate=f"{nm}: {prefix}%{{y:{p_fmt}}}{suffix}<extra></extra>",
+                ),
+                row=1, col=1,
+            )
+
     last_close = float(view["Close"].iloc[-1])
-    fig.add_hline(
-        y=last_close, line_dash="dot", line_color="rgba(139,149,161,0.55)", line_width=1, row=1, col=1
-    )
+    fig.add_hline(y=last_close, line_dash="dot", line_color="rgba(139,149,161,0.5)", line_width=1, row=1, col=1)
 
-    if plan_overlay:
+    if plan_overlay and not intraday:
         fig.add_hline(
             y=plan_overlay["buy_price"], line_dash="solid", line_color="rgba(49,130,246,0.9)", line_width=1.4,
-            row=1, col=1, annotation_text=f"🟢 매수 {fmt_price(plan_overlay['buy_price'], tk)}",
-            annotation_position="bottom left", annotation_font_size=11,
+            row=1, col=1, annotation_text=f"진입 {fmt_price(plan_overlay['buy_price'], tk)}",
+            annotation_position="bottom left", annotation_font=dict(size=11, color=text_c),
         )
         fig.add_hline(
-            y=plan_overlay["target_price"], line_dash="dash", line_color="rgba(0,180,90,0.95)", line_width=1.5,
-            row=1, col=1, annotation_text=f"💰 목표 {fmt_price(plan_overlay['target_price'], tk)} ({plan_overlay['target_pct']:+.1f}%)",
-            annotation_position="top left", annotation_font_size=11,
+            y=plan_overlay["target_price"], line_dash="dash", line_color="rgba(16,185,129,0.95)", line_width=1.5,
+            row=1, col=1, annotation_text=f"목표 {fmt_price(plan_overlay['target_price'], tk)} ({plan_overlay['target_pct']:+.1f}%)",
+            annotation_position="top left", annotation_font=dict(size=11, color=text_c),
         )
         fig.add_hline(
             y=plan_overlay["stop_price"], line_dash="dot", line_color="rgba(240,68,82,0.95)", line_width=1.5,
-            row=1, col=1, annotation_text=f"🛡️ 손절 {fmt_price(plan_overlay['stop_price'], tk)} ({plan_overlay['stop_pct']:.1f}%)",
-            annotation_position="bottom right", annotation_font_size=11,
+            row=1, col=1, annotation_text=f"손절 {fmt_price(plan_overlay['stop_price'], tk)} ({plan_overlay['stop_pct']:.1f}%)",
+            annotation_position="bottom right", annotation_font=dict(size=11, color=text_c),
         )
-    else:
+    elif not intraday:
         if sup:
             fig.add_hline(
-                y=sup["price"], line_dash="dash", line_color="rgba(0,160,80,0.8)", line_width=1.1,
+                y=sup["price"], line_dash="dash", line_color="rgba(16,185,129,0.8)", line_width=1.1,
                 row=1, col=1, annotation_text=f"지지 {fmt_price(sup['price'], tk)}",
-                annotation_position="bottom left", annotation_font_size=11,
+                annotation_position="bottom left", annotation_font=dict(size=11, color=text_c),
             )
         if res:
             fig.add_hline(
                 y=res["price"], line_dash="dash", line_color="rgba(240,68,82,0.8)", line_width=1.1,
                 row=1, col=1, annotation_text=f"저항 {fmt_price(res['price'], tk)}",
-                annotation_position="top left", annotation_font_size=11,
+                annotation_position="top left", annotation_font=dict(size=11, color=text_c),
             )
 
-    buys_x, buys_y, buys_txt = [], [], []
-    sells_x, sells_y, sells_txt = [], [], []
-    for t in trades:
-        if t.entry_idx >= offset:
-            xi = t.entry_idx - offset
-            buys_x.append(xi)
-            y_ref = float(view["Close"].iloc[xi]) if chart_style == "line" else float(view["Low"].iloc[xi]) * 0.978
-            buys_y.append(y_ref)
-            buys_txt.append(f"매수 {fmt_price(t.entry_price, tk)} ({labels[xi]})")
-        if t.exit_idx >= offset and t.reason != "보유중(평가)":
-            xi = t.exit_idx - offset
-            sells_x.append(xi)
-            y_ref = float(view["Close"].iloc[xi]) if chart_style == "line" else float(view["High"].iloc[xi]) * 1.022
-            sells_y.append(y_ref)
-            sells_txt.append(f"매도 {fmt_price(t.exit_price, tk)} ({t.ret * 100:+.1f}%, {t.reason})")
+    if trades and not intraday:
+        buys_x, buys_y, buys_txt = [], [], []
+        sells_x, sells_y, sells_txt = [], [], []
+        for t in trades:
+            if t.entry_idx >= offset:
+                xi = t.entry_idx - offset
+                buys_x.append(xi)
+                y_ref = float(view["Close"].iloc[xi]) if chart_view in ("영역", "라인") else float(view["Low"].iloc[xi]) * 0.978
+                buys_y.append(y_ref)
+                buys_txt.append(f"진입 {fmt_price(t.entry_price, tk)} ({labels[xi]})")
+            if t.exit_idx >= offset and t.reason != "보유중(평가)":
+                xi = t.exit_idx - offset
+                sells_x.append(xi)
+                y_ref = float(view["Close"].iloc[xi]) if chart_view in ("영역", "라인") else float(view["High"].iloc[xi]) * 1.022
+                sells_y.append(y_ref)
+                sells_txt.append(f"청산 {fmt_price(t.exit_price, tk)} ({t.ret * 100:+.1f}%, {t.reason})")
+        if buys_x:
+            fig.add_trace(
+                go.Scatter(
+                    x=buys_x, y=buys_y, mode="markers", name="진입",
+                    marker=dict(symbol="triangle-up", size=11, color="#10b981", line=dict(width=1.2, color=bg)),
+                    text=buys_txt, hovertemplate="%{text}<extra></extra>",
+                ),
+                row=1, col=1,
+            )
+        if sells_x:
+            fig.add_trace(
+                go.Scatter(
+                    x=sells_x, y=sells_y, mode="markers", name="청산",
+                    marker=dict(symbol="triangle-down", size=11, color="#f59e0b" if dark else "#191f28", line=dict(width=1.2, color=bg)),
+                    text=sells_txt, hovertemplate="%{text}<extra></extra>",
+                ),
+                row=1, col=1,
+            )
 
-    if buys_x:
-        fig.add_trace(
-            go.Scatter(
-                x=buys_x, y=buys_y, mode="markers", name="매수",
-                marker=dict(symbol="triangle-up", size=12, color="#00c853", line=dict(width=1.2, color="white")),
-                text=buys_txt, hovertemplate="%{text}<extra></extra>",
-            ),
-            row=1, col=1,
-        )
-    if sells_x:
-        fig.add_trace(
-            go.Scatter(
-                x=sells_x, y=sells_y, mode="markers", name="매도",
-                marker=dict(symbol="triangle-down", size=12, color="#191f28", line=dict(width=1.2, color="white")),
-                text=sells_txt, hovertemplate="%{text}<extra></extra>",
-            ),
-            row=1, col=1,
-        )
-
-    # 거래량 (은은하고 깔끔하게)
-    vcols = np.where(view["Close"] >= view["Open"], "rgba(240,68,82,0.38)", "rgba(49,130,246,0.38)")
+    vcols = np.where(view["Close"] >= view["Open"], "rgba(240,68,82,0.42)", "rgba(49,130,246,0.42)")
     fig.add_trace(
         go.Bar(x=x, y=view["Volume"], marker_color=vcols, name="거래량", showlegend=False,
                hovertemplate="거래량: %{y:,.0f}<extra></extra>"),
         row=2, col=1,
     )
 
-    # 날짜 호버 표시용
     fig.add_trace(
         go.Scatter(
             x=x, y=view["Close"], mode="lines", line=dict(width=0), showlegend=False,
-            text=labels, hovertemplate="📅 %{text}<extra></extra>",
+            text=labels, hovertemplate="%{text}<extra></extra>",
         ),
         row=1, col=1,
     )
 
-    # Y축 범위 자동 여백 (라인 차트가 0부터 눌리지 않도록!)
     y_min = float(view["Low"].min())
     y_max = float(view["High"].max())
-    if plan_overlay:
+    if plan_overlay and not intraday:
         y_min = min(y_min, plan_overlay["stop_price"])
         y_max = max(y_max, plan_overlay["target_price"])
     pad = (y_max - y_min) * 0.10 or y_max * 0.05
@@ -336,42 +430,53 @@ def build_simple_chart(
     fixed = not allow_zoom
     fig.update_xaxes(
         tickvals=tickvals, ticktext=[labels[i] for i in tickvals],
-        showgrid=False, fixedrange=fixed, tickfont=dict(size=11, color="#8b95a1"),
+        showgrid=False, fixedrange=fixed, tickfont=dict(size=11, color=tick_c),
     )
     fig.update_yaxes(
         side="right", range=[y_min - pad, y_max + pad], fixedrange=fixed,
-        gridcolor="rgba(0,0,0,0.05)", tickfont=dict(size=11, color="#6b7684"), row=1, col=1,
+        gridcolor=grid_c, tickfont=dict(size=11, color=tick_c), row=1, col=1,
     )
     fig.update_yaxes(side="right", showticklabels=False, showgrid=False, fixedrange=fixed, row=2, col=1)
     fig.update_layout(
-        height=440,
-        plot_bgcolor="white",
-        paper_bgcolor="white",
+        height=450,
+        plot_bgcolor=bg,
+        paper_bgcolor=bg,
+        font=dict(color=text_c),
         dragmode="pan" if allow_zoom else False,
         xaxis_rangeslider_visible=False,
         hovermode="x unified",
-        hoverlabel=dict(bgcolor="rgba(255,255,255,0.96)", bordercolor="#e5e8eb", font=dict(size=12, color="#191f28")),
+        hoverlabel=dict(bgcolor=hover_bg, bordercolor=hover_bd, font=dict(size=12, color=text_c)),
         margin=dict(l=6, r=6, t=24, b=8),
-        legend=dict(orientation="h", y=1.08, x=0, font_size=11),
+        legend=dict(orientation="h", y=1.08, x=0, font=dict(size=11, color=tick_c)),
         bargap=0.2,
     )
     return fig
 
 
 # ============================ 상태 초기화 ============================
-QUICK_OPTS = ["직접 입력"] + [f"🇰🇷 {k}" for k in KR_STOCKS] + [f"🇺🇸 {k}" for k in US_STOCKS]
-NAME_TO_OPT = {k: f"🇰🇷 {k}" for k in KR_STOCKS} | {k: f"🇺🇸 {k}" for k in US_STOCKS}
+QUICK_OPTS = ["직접 입력"] + [f"KR · {k}" for k in KR_STOCKS] + [f"US · {k}" for k in US_STOCKS]
+NAME_TO_OPT = {k: f"KR · {k}" for k in KR_STOCKS} | {k: f"US · {k}" for k in US_STOCKS}
 
-if "page" not in st.session_state:
-    st.session_state["page"] = "⭐ 오늘의 매수 추천"
-if "pick" not in st.session_state:
-    st.session_state["pick"] = "🇰🇷 삼성전자"
+PAGES = ["시그널 스크리너", "거시 · 마켓 브리핑", "섹터 로테이션", "종목 리서치"]
+PAGE_SHORT = {
+    "시그널 스크리너": "시그널 스크리너",
+    "거시 · 마켓 브리핑": "거시 · 시황",
+    "섹터 로테이션": "섹터 로테이션",
+    "종목 리서치": "종목 리서치",
+}
+
+if "page" not in st.session_state or st.session_state["page"] not in PAGES:
+    st.session_state["page"] = "시그널 스크리너"
+if "pick" not in st.session_state or st.session_state["pick"] not in QUICK_OPTS:
+    st.session_state["pick"] = "KR · 삼성전자"
 if "custom_query" not in st.session_state:
     st.session_state["custom_query"] = "005930"
 if "scan_scope" not in st.session_state:
     st.session_state["scan_scope"] = "전체"
 if "extra_txt" not in st.session_state:
     st.session_state["extra_txt"] = ""
+if "dark_mode" not in st.session_state:
+    st.session_state["dark_mode"] = False
 
 
 def jump_to_stock(name: str, ticker: str):
@@ -380,68 +485,65 @@ def jump_to_stock(name: str, ticker: str):
     else:
         st.session_state["pick"] = "직접 입력"
         st.session_state["custom_query"] = ticker
-    st.session_state["page"] = "🔍 개별 종목 분석"
+    st.session_state["page"] = "종목 리서치"
 
 
 def jump_to_macro():
-    st.session_state["page"] = "🌐 시장 상황 · 거시 전망"
+    st.session_state["page"] = "거시 · 마켓 브리핑"
 
 
 def set_page(target: str):
     st.session_state["page"] = target
 
 
-PAGES = ["⭐ 오늘의 매수 추천", "🌐 시장 상황 · 거시 전망", "🔥 유망 테마 · 사이클", "🔍 개별 종목 분석"]
-PAGE_SHORT = {
-    "⭐ 오늘의 매수 추천": "⭐ 매수 추천",
-    "🌐 시장 상황 · 거시 전망": "🌐 시장 전망",
-    "🔥 유망 테마 · 사이클": "🔥 유망 테마",
-    "🔍 개별 종목 분석": "🔍 종목 분석",
-}
-
 # ============================ 사이드바 ============================
 with st.sidebar:
-    st.title("📈 주식 타이밍 분석기")
+    st.markdown("### SignalDesk")
+    st.caption("글로벌 퀀트 시그널 · 섹터 애널리틱스")
     page = st.radio("메뉴", PAGES, key="page")
     st.divider()
 
-    if page == "🔍 개별 종목 분석":
+    if page == "종목 리서치":
         pick = st.selectbox("종목 선택", QUICK_OPTS, key="pick")
         if pick == "직접 입력":
             query = st.text_input("종목명 / 코드 / 티커", key="custom_query", help="예: 삼성전자, 005930, AAPL, NVDA")
         else:
-            query = pick.split(" ", 1)[1]
-        period_label = st.radio("차트 기간", list(PERIOD_OPTIONS.keys()), index=1, horizontal=True)
+            query = pick.split(" · ", 1)[1]
+        period_label = st.radio("일봉 분석 기간", list(PERIOD_OPTIONS.keys()), index=1, horizontal=True)
         period = PERIOD_OPTIONS[period_label]
-        show_bg = st.toggle("차트에 사이클 배경 표시", value=True)
-    elif page == "🌐 시장 상황 · 거시 전망":
-        st.caption("국내·미국 주요 지수(코스피·코스닥 네이버 실시간), VIX, 금리, 환율, 원자재와 주요 경제 지표 일정을 종합해 시장 전반의 흐름을 짧고 쉽게 정리합니다.")
+        show_bg = st.toggle("사이클 국면 배경 표시", value=True)
+    elif page == "거시 · 마켓 브리핑":
+        st.caption("국내·글로벌 주가지수, 국채금리, 변동성(VIX), 환율, 원자재 추세를 종합해 현재 거시 레짐을 진단합니다.")
     else:
         scope = st.radio("분석 시장", ["전체", "국내", "해외"], horizontal=True, key="scan_scope")
-        if page == "⭐ 오늘의 매수 추천":
+        if page == "시그널 스크리너":
             strict_stage2 = st.toggle(
-                "상승 추세(2단계) 종목만 추천",
+                "상승 추세(Stage 2) 종목만 필터링",
                 value=False,
-                help="켜면 1단계(바닥)·3단계(천장)를 제외하고 확실한 2단계 상승 종목만 추천합니다.",
+                help="1단계(바닥)·3단계(고점권)를 제외하고 2단계 상승 국면 종목만 추출합니다.",
             )
-            min_signals = st.slider("최소 매수 신호 트레이더 수", 1, 5, 1, help="2 이상으로 올리면 여러 트레이더가 동시에 동의한 강한 종목만 보여줍니다.")
-            horizon_filter = st.radio("매수 관점 필터", ["전체", "중장기", "스윙", "단기"], horizontal=True)
+            min_signals = st.slider("최소 동시 매수 모델 수", 1, 5, 1, help="복수 퀀트 모델이 동시에 매수 시그널을 보낸 종목만 선별합니다.")
+            horizon_filter = st.radio("보유 관점 필터", ["전체", "중장기", "스윙", "단기"], horizontal=True)
         extra_txt = st.text_input(
-            "내 관심 종목 추가 (선택)",
+            "커스텀 관심 종목 추가",
             key="extra_txt",
             placeholder="예: SOXL, 005380, TQQQ",
-            help="쉼표로 구분하면 자동 스캔 대상에 함께 포함됩니다.",
+            help="쉼표로 구분하면 스크리너에 함께 포함됩니다.",
         )
 
     st.divider()
     st.caption(
-        f"• 스캔 풀: 국내 {len(KR_STOCKS)}개({len(KR_THEMES)}테마) + 해외 {len(US_STOCKS)}개({len(US_THEMES)}테마)\n"
+        f"• 유니버스: 국내 {len(KR_STOCKS)} · 해외 {len(US_STOCKS)} ({len(KR_THEMES)+len(US_THEMES)}개 섹터)\n"
         "• 국내 시세: 네이버 금융 실시간\n"
-        "• 미국 시세: 1분봉 실시간 (프리·정규·애프터 포함)\n\n"
-        "⚠️ 본 도구는 참고용이며 투자 판단과 책임은 본인에게 있습니다."
+        "• 미국 시세: 1분봉 실시간 (프리·정규·애프터)\n\n"
+        "본 서비스는 정량 데이터 분석 참고 도구이며 투자 자문·일임 서비스가 아닙니다."
     )
 
-# 모바일에서도 사이드바 열지 않고 바로 이동할 수 있는 상단 네비게이션
+# 다크/라이트 CSS 주입 (현재 상태 기준)
+dark_mode = st.session_state["dark_mode"]
+inject_theme_css(dark_mode)
+
+# 상단 네비게이션 (모바일·데스크톱 공통)
 nav_cols = st.columns(4)
 for col, p in zip(nav_cols, PAGES):
     col.button(
@@ -453,21 +555,23 @@ for col, p in zip(nav_cols, PAGES):
         width="stretch",
     )
 
-# 실시간 시황 상태 바 + 30초 자동 갱신 토글 (모든 페이지 공통)
-bar_l, bar_m, bar_r = st.columns([2.6, 1.4, 1.0])
-bar_l.caption(f"{market_session_status()} · 기준시각 {now_kst_str()} KST")
-live_auto = bar_m.toggle("⚡ 실시간 자동 갱신 (30초)", value=False, key="live_auto")
-if bar_r.button("🔄 즉시 갱신", key="global_refresh", width="stretch"):
+# 실시간 시황 상태 바 + 다크모드 + 30초 자동 갱신 + 즉시 갱신
+bar_l, bar_d, bar_m, bar_r = st.columns([2.2, 0.9, 1.2, 0.9])
+bar_l.caption(f"{market_session_status()} · {now_kst_str()} KST")
+bar_d.toggle("🌙 야간모드", key="dark_mode")
+live_auto = bar_m.toggle("⚡ 30초 자동갱신", value=False, key="live_auto")
+if bar_r.button("🔄 갱신", key="global_refresh", width="stretch"):
     c_macro.clear()
     c_scan.clear()
     c_load.clear()
+    c_load_tf.clear()
     st.rerun()
 
 
 def _run_cached_scan(macro: dict):
     extra_list = tuple(x.strip() for x in st.session_state.get("extra_txt", "").split(",") if x.strip())
     sc = st.session_state.get("scan_scope", "전체")
-    with st.spinner("실시간 시세 반영 중... (약 2~3초)"):
+    with st.spinner("글로벌 실시간 시세 및 정량 시그널 계산 중..."):
         return c_scan(sc, extra_list, int(macro["score"]))
 
 
@@ -481,26 +585,21 @@ def _render_stock_cards(items: list[dict], prefix: str):
                 top_l.markdown(f"**{r['market']} {r['name']}**  \n`{r['ticker']}` · {r['theme']}{sess_badge}")
                 top_r.metric("현재가", fmt_price(r["price"], r["ticker"]), f"{r['chg']:+.1f}%", label_visibility="collapsed")
 
-                stg_icon = "🟩" if r["stage"] == 2 else ("⬜" if r["stage"] == 1 else "🟧")
                 if r["tier"] == "BUY":
-                    st.markdown(f"{stg_icon} **{r['stage_label']}**  |  매수 신호 **{r['n_buy']}명**")
-                    st.markdown(f"⏱ **{r['horizon_tag']}**")
-                    st.caption(f"🎯 {r['reason']}")
+                    st.markdown(f"**{r['stage_label']}**  |  매수 시그널 **{r['n_buy']}개 모델**")
+                    st.caption(f"관점: **{r['horizon_tag']}** · {r['reason']}")
                 else:
-                    st.markdown(f"{stg_icon} **{r['stage_label']}**  |  20일 **{r['ret20']:+.1f}%**")
-                    st.markdown(f"⏱ **{r['horizon_tag']}**")
-                    st.caption(f"👀 {r['reason']}")
+                    st.markdown(f"**{r['stage_label']}**  |  20일 **{r['ret20']:+.1f}%**")
+                    st.caption(f"관점: **{r['horizon_tag']}** · {r['reason']}")
                 rp = r.get("rec_plan")
                 if rp:
                     st.markdown(
-                        f"🟢 매수 **{fmt_price(rp['buy_price'], r['ticker'])}** · "
-                        f"💰 목표 **{fmt_price(rp['target_price'], r['ticker'])}** ({rp['target_pct']:+.1f}%) · "
-                        f"🛡️ 손절 **{fmt_price(rp['stop_price'], r['ticker'])}** ({rp['stop_pct']:.1f}%)"
+                        f"진입 **{fmt_price(rp['buy_price'], r['ticker'])}** · "
+                        f"목표 **{fmt_price(rp['target_price'], r['ticker'])}** ({rp['target_pct']:+.1f}%) · "
+                        f"손절 **{fmt_price(rp['stop_price'], r['ticker'])}** ({rp['stop_pct']:.1f}%)"
                     )
-                else:
-                    st.caption(f"🧭 {r['outlook']}")
                 st.button(
-                    f"📊 {r['name']} 상세 차트 보기",
+                    f"{r['name']} 리서치 · 차트",
                     key=f"{prefix}_{r['ticker']}",
                     on_click=jump_to_stock,
                     args=(r["name"], r["ticker"]),
@@ -508,26 +607,25 @@ def _render_stock_cards(items: list[dict], prefix: str):
                 )
 
 
-# ============================ 화면 1: 오늘의 매수 추천 ============================
+# ============================ 화면 1: 시그널 스크리너 ============================
 def render_recommender():
     h1, h2 = st.columns([3.5, 1])
-    h1.subheader("⭐ 국내 · 해외 자동 매수 종목 추천 (10대 트레이더 기준)")
-    h1.caption("우량주부터 중소형 테마주까지 114개 종목을 자동 분석해, 10대 트레이더 매수 기준에 맞는 종목을 추천합니다.")
-    if h2.button("🔄 지금 다시 스캔", type="primary", width="stretch"):
+    h1.subheader("멀티 팩터 퀀트 시그널 스크리너")
+    h1.caption("국내·해외 114개 유니버스를 10개 정량 모델과 거시 레짐 필터로 실시간 스크리닝합니다.")
+    if h2.button("전체 재스캔", type="primary", width="stretch"):
         c_macro.clear()
         c_scan.clear()
 
-    # 상단 한 줄 시장 날씨 요약 바 (모바일에서도 바로 확인)
     macro = c_macro()
     mw_title, mw_lvl, mw_outlook, mw_cash = macro["weather"]
     mc_l, mc_r = st.columns([4.2, 1])
     w_fn = {"success": mc_l.success, "warning": mc_l.warning, "error": mc_l.error, "info": mc_l.info}[mw_lvl]
-    w_fn(f"**🌐 거시 경제 반영 중 · {mw_title} ({macro['score']:+d}점)** · 권장 비중: {mw_cash}  \n{mw_outlook}")
-    mc_r.button("🌐 시장 전망 보기", on_click=jump_to_macro, width="stretch")
+    w_fn(f"**거시 레짐 필터 적용 중 · {mw_title} ({macro['score']:+d}점)** · 권장 비중: {mw_cash}  \n{mw_outlook}")
+    mc_r.button("거시 브리핑", on_click=jump_to_macro, width="stretch")
 
     results, themes, scanned_at = _run_cached_scan(macro)
     if not results:
-        st.error("종목 데이터를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.")
+        st.error("시세 데이터를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.")
         return
 
     def _match_horizon(r: dict) -> bool:
@@ -550,48 +648,44 @@ def render_recommender():
     hot_themes = [t for t in themes if t["cycle_tier"] in ("LEADING", "TURNING")]
 
     s1, s2, s3, s4 = st.columns(4)
-    s1.metric("분석 완료 종목", f"{len(results)}개", f"갱신 {scanned_at}", delta_color="off")
-    s2.metric("🔥 오늘 매수 추천", f"{len(buys)}개", f"국내 {sum(r['is_kr'] for r in buys)} · 해외 {sum(not r['is_kr'] for r in buys)}", delta_color="off")
-    s3.metric("👀 매수 임박 종목", f"{len(watches)}개")
-    s4.metric("🔥 유망 · 반등 테마", f"{len(hot_themes)}개", f"전체 {len(themes)}개 중", delta_color="off")
+    s1.metric("스캔 유니버스", f"{len(results)}종목", f"갱신 {scanned_at}", delta_color="off")
+    s2.metric("당일 매수 시그널", f"{len(buys)}종목", f"국내 {sum(r['is_kr'] for r in buys)} · 해외 {sum(not r['is_kr'] for r in buys)}", delta_color="off")
+    s3.metric("돌파 임박 워치리스트", f"{len(watches)}종목")
+    s4.metric("강세 · 반등 섹터", f"{len(hot_themes)}개", f"전체 {len(themes)}개 중", delta_color="off")
 
-    # 유망 테마 한 줄 미리보기
     if hot_themes:
         preview = "  ·  ".join(f"**{t['market']} {t['theme']}** ({t['avg_r20']:+.1f}%)" for t in hot_themes[:4])
-        st.info(f"🔥 **지금 힘 좋은 테마**: {preview}  *(왼쪽 '🔥 유망 테마 · 사이클' 메뉴에서 자세히 보기)*")
+        st.info(f"**주도 · 반등 섹터**: {preview}")
 
-    st.markdown("### 🔥 오늘 매수 신호 종목")
+    st.markdown("### 당일 매수 시그널 종목")
     if not buys:
-        st.info(
-            "현재 필터 조건에 맞는 매수 추천 종목이 없습니다. "
-            "왼쪽 필터를 완화하거나 아래 '매수 임박' 종목을 지켜보며 현금을 보유하는 것이 안전합니다."
-        )
+        st.info("현재 필터 및 거시 리스크 기준을 통과한 매수 시그널 종목이 없습니다. 현금 비중을 유지하며 워치리스트를 추적하세요.")
     else:
         _render_stock_cards(buys, "go_buy")
 
-    st.markdown("### 👀 매수 임박 · 상승 추세 / 바닥 탈출 종목")
-    st.caption("2단계 상승 추세에서 신고가 돌파가 4% 이내로 가깝거나, 바닥(1단계)에서 150일선 돌파를 앞둔 종목입니다.")
+    st.markdown("### 돌파 임박 · 워치리스트")
+    st.caption("2단계 상승 추세에서 신고가 돌파 4% 이내이거나, 1단계 바닥에서 150일선 돌파를 앞둔 추적 대상입니다.")
     if not watches:
-        st.caption("현재 해당하는 매수 임박 종목이 없습니다.")
+        st.caption("현재 해당하는 워치리스트 종목이 없습니다.")
     else:
         _render_stock_cards(watches, "go_watch")
 
     col_x, col_y = st.columns(2)
     with col_x:
-        with st.expander(f"📋 전체 분석 결과 보기 ({len(results)}종목)"):
+        with st.expander(f"전체 유니버스 스캔 테이블 ({len(results)}종목)"):
             tbl = pd.DataFrame(
                 [
                     {
                         "시장": r["market"],
-                        "테마": r["theme"],
+                        "섹터": r["theme"],
                         "종목": r["name"],
                         "현재가": fmt_price(r["price"], r["ticker"]),
                         "등락률": f"{r['chg']:+.1f}%",
                         "20일 수익": f"{r['ret20']:+.1f}%",
-                        "일봉 사이클": r["stage_label"],
-                        "추천 구분": {"BUY": f"🔥 매수({r['n_buy']}명)", "WATCH": "👀 임박", "NONE": "⏸ 관망"}[r["tier"]],
-                        "매수 관점": r["horizon_short"],
-                        "매수 신호 트레이더": r["buy_strats"],
+                        "추세 국면": r["stage_label"],
+                        "등급": {"BUY": f"매수({r['n_buy']})", "WATCH": "워치", "NONE": "대기"}[r["tier"]],
+                        "보유 관점": r["horizon_short"],
+                        "발생 모델": r["buy_strats"],
                     }
                     for r in results
                 ]
@@ -599,54 +693,45 @@ def render_recommender():
             st.dataframe(tbl, hide_index=True, width="stretch")
 
     with col_y:
-        with st.expander("📖 10대 트레이더 + 거시 경제 자동 추천 판단 기준"):
+        with st.expander("스크리닝 방법론 및 리스크 필터 기준"):
             st.markdown(
                 """
-- **🌐 거시 경제 자동 반영**
-  - 미 10년물 국채금리, VIX 공포지수, 코스피·코스닥·나스닥·S&P500 추세, 원/달러, 금·유가를 점수화해 매수 기준과 보유 관점에 자동 반영합니다.
-  - **거시 약세(-35점 미만)** 시: 3단계(천장권) 단독 신호는 추천에서 자동 제외하고, 중장기 풀매수 대신 **소액 분할·짧은 대응**과 **타이트한 손절(1.5ATR)** 로 기준을 보수화합니다.
-- **🔥 오늘 매수 추천**
-  1. 일봉이 **4단계(하락 추세)가 아닐 것** (하락장 역추세 진입 방지)
-  2. **10대 유명 트레이더 일봉 전략** 중 최소 1명 이상 오늘 매수 신호 발생
-  3. 당일 급락(-3.5% 이하)으로 무너진 종목 제외
-  4. **2단계(상승 추세)** & **여러 트레이더가 동시에 매수 신호를 보낸 종목**을 최상단에 배치
-- **👀 매수 임박**
-  - 2단계 상승 추세 + 매도 신호 없음 + (20일 고점 돌파 4% 이내 / 정배열 7/7 / 2명 이상 보유 중 / 20일 +5% 이상 강세)
-  - 또는 1단계 바닥에서 150일선 돌파 4% 이내 + 최근 20일 +3% 이상 반등
+- **거시 레짐 필터**: 미 10년물 국채금리, VIX, 한·미 주가지수 추세, 원/달러, 원자재를 점수화해 진입 기준과 손절폭(2ATR ↔ 1.5ATR)에 자동 반영합니다.
+- **매수 시그널 기준**: 일봉 4단계(하락 국면) 및 당일 -3.5% 이하 급락 종목을 배제하고, 10개 정량 모델(추세·돌파·모멘텀·평균회귀) 중 매수 시그널 발생 종목을 2단계 상승·복수 모델 합의 순으로 정렬합니다.
+- **면책 고지**: 본 플랫폼은 공개 시세 기반의 정량 분석 참고 도구이며, 특정 종목에 대한 투자 권유나 수익 보장이 아닙니다.
 """
             )
 
 
-# ============================ 화면 2: 시장 상황 · 거시 전망 ============================
+# ============================ 화면 2: 거시 · 마켓 브리핑 ============================
 def render_macro():
     h1, h2 = st.columns([3.5, 1])
-    h1.subheader("🌐 전체 시장 상황 & 거시 · 경제 지표 전망")
-    h1.caption("주요 증시 지수, 금리, VIX 공포지수, 환율, 원자재와 주요 경제 지표 발표 일정을 한눈에 보고 시장 전체의 방향을 점검합니다.")
-    if h2.button("🔄 시장 지표 새로고침", type="primary", width="stretch"):
+    h1.subheader("거시 경제 · 글로벌 마켓 브리핑")
+    h1.caption("주요 주가지수(코스피·코스닥 실시간), 금리, 변동성(VIX), 환율, 원자재 추세와 주요 경제 지표 일정을 종합 진단합니다.")
+    if h2.button("거시 지표 갱신", type="primary", width="stretch"):
         c_macro.clear()
+        c_macro_news.clear()
 
-    with st.spinner("글로벌 시장·거시 지표를 분석하는 중..."):
+    with st.spinner("글로벌 거시 지표 분석 중..."):
         m = c_macro()
 
     w_title, w_level, w_outlook, w_cash = m["weather"]
     banner_fn = {"success": st.success, "warning": st.warning, "error": st.error, "info": st.info}[w_level]
     banner_fn(
-        f"### {w_title}  (거시 점수: {m['score']:+d}점)\n"
+        f"### {w_title}  (거시 레짐 점수: {m['score']:+d}점)\n"
         f"{w_outlook}\n\n"
-        f"**💼 권장 포지션 가이드**: {w_cash}"
+        f"**권장 자산 배분 가이드**: {w_cash}"
     )
 
-    # 1. 한동안 시장 전반 전망 (짧고 쉬운 핵심 요약)
-    st.markdown("### 🧭 한동안 시장 전반 전망 요약")
+    st.markdown("### 단기 · 중기 시장 전반 전망")
     with st.container(border=True):
         for b in m["bullets"]:
             st.markdown(f"- {b}")
         for cp in m["checkpoints"]:
             st.markdown(f"- {cp}")
-        st.caption(f"기준 시각: {m['updated_at']} · 지수/금리/환율/원자재의 20·60일 추세와 변동성 기준 자동 분석")
+        st.caption(f"기준 시각: {m['updated_at']} · 지수/금리/환율/원자재 20·60일 추세 및 변동성 기반 정량 진단")
 
-    # 2. 핵심 거시 지표 현황판
-    st.markdown("### 📊 핵심 시장 · 거시 지표")
+    st.markdown("### 핵심 마켓 · 거시 지표")
     items = m["items"]
     for i in range(0, len(items), 5):
         cols = st.columns(5)
@@ -658,18 +743,17 @@ def render_macro():
                 val,
                 f"1일 {it['r1']:+.1f}% (20일 {it['r20']:+.1f}%)",
                 delta_color="inverse" if inv else "normal",
-                help="20일선 위" if it["above_ma20"] else "20일선 아래",
+                help="20일선 상회" if it["above_ma20"] else "20일선 하회",
             )
 
-    # 3. 주요 경제 지표 발표 & 시장 영향 가이드 + 최신 뉴스
     col_l, col_r = st.columns([1.3, 1])
     with col_l:
-        st.markdown("### 📅 주요 경제 지표 발표 시 시장 반응 가이드")
-        st.caption("중요 경제 지표 발표 전후(특히 미국 밤 9:30~10:30, 새벽 3~4시)에는 시장 전체가 크게 출렁이므로 신규 매수를 보수적으로 접근하세요.")
+        st.markdown("### 주요 경제 지표 발표 및 시장 영향 가이드")
+        st.caption("주요 거시 지표 발표 전후에는 변동성이 급격히 확대되므로 포지션 진입 및 레버리지 관리에 유의하세요.")
         st.dataframe(pd.DataFrame(m["events"]), hide_index=True, width="stretch")
 
     with col_r:
-        st.markdown("### 📰 실시간 글로벌 시장 · 거시 헤드라인")
+        st.markdown("### 글로벌 마켓 주요 뉴스")
         news_items = c_macro_news()
         if news_items:
             for n in news_items:
@@ -684,23 +768,22 @@ def render_macro():
             st.caption("최신 시장 뉴스를 불러오지 못했습니다.")
 
 
-# ============================ 화면 3: 유망 테마 · 사이클 ============================
+# ============================ 화면 3: 섹터 로테이션 ============================
 def render_themes():
     h1, h2 = st.columns([3.5, 1])
-    h1.subheader("🔥 국내 · 해외 테마별 사이클 & 유망 테마 분석")
-    h1.caption("각 테마 소속 종목들의 일봉 사이클(1~4단계)과 20일·60일 수익률을 집계해, 지금 자금이 몰리는 유망 테마와 대장주를 찾습니다.")
-    if h2.button("🔄 테마 다시 스캔", type="primary", width="stretch"):
+    h1.subheader("섹터 · 테마 로테이션 & 사이클 분석")
+    h1.caption("국내 8개 · 해외 7개 핵심 섹터의 추세 단계 분포와 20일·60일 상대 강도를 분석해 자금 유입 섹터와 주도주를 추적합니다.")
+    if h2.button("섹터 재스캔", type="primary", width="stretch"):
         c_macro.clear()
         c_scan.clear()
 
     macro = c_macro()
     results, themes, scanned_at = _run_cached_scan(macro)
     if not themes:
-        st.error("테마 데이터를 불러오지 못했습니다.")
+        st.error("섹터 데이터를 불러오지 못했습니다.")
         return
 
-    # 1. 유망 테마 TOP 6 카드
-    st.markdown("### 🏆 지금 주목할 유망 테마 TOP 6")
+    st.markdown("### 상대 강도 상위 섹터 TOP 6")
     top_themes = themes[:6]
     for i in range(0, len(top_themes), 3):
         cols = st.columns(3)
@@ -710,12 +793,12 @@ def render_themes():
                 st.markdown(f"**{th['cycle_label']}**")
                 m1, m2, m3 = st.columns(3)
                 m1.metric("20일 평균", f"{th['avg_r20']:+.1f}%")
-                m2.metric("상승(2단계)", f"{th['s2']}/{th['count']}종목")
-                m3.metric("매수 신호", f"{th['n_buy']}종목")
+                m2.metric("2단계 비중", f"{th['s2']}/{th['count']}")
+                m3.metric("매수 시그널", f"{th['n_buy']}종목")
                 st.caption(th["cycle_guide"])
-                st.markdown("**📌 테마 추천 · 대장 종목**")
+                st.markdown("**섹터 내 선도 · 시그널 종목**")
                 for st_item in th["leaders"]:
-                    badge = "🔥" if st_item["tier"] == "BUY" else ("👀" if st_item["tier"] == "WATCH" else "•")
+                    badge = "🟢" if st_item["tier"] == "BUY" else ("🔵" if st_item["tier"] == "WATCH" else "•")
                     st.button(
                         f"{badge} {st_item['name']} ({st_item['ret20']:+.1f}% · {st_item['stage_label'].split(':')[0]})",
                         key=f"th_{th['market']}_{th['theme']}_{st_item['ticker']}",
@@ -724,8 +807,10 @@ def render_themes():
                         width="stretch",
                     )
 
-    # 2. 전체 테마 20일 수익률 비교 차트 + 요약표
-    st.markdown("### 📊 전체 테마 사이클 한눈에 비교")
+    st.markdown("### 전체 섹터 20일 상대 강도 비교")
+    bg = "#0d1117" if dark_mode else "#ffffff"
+    text_c = "#e6edf3" if dark_mode else "#191f28"
+    tick_c = "#8b949e" if dark_mode else "#6b7684"
     chart_df = pd.DataFrame(themes).sort_values("avg_r20", ascending=True)
     bar_colors = [UP if v >= 0 else DOWN for v in chart_df["avg_r20"]]
     fig = go.Figure(
@@ -736,16 +821,20 @@ def render_themes():
             marker_color=bar_colors,
             text=[f"{v:+.1f}%" for v in chart_df["avg_r20"]],
             textposition="outside",
+            textfont=dict(color=text_c),
         )
     )
-    fig.update_xaxes(fixedrange=True)
-    fig.update_yaxes(fixedrange=True)
+    fig.update_xaxes(fixedrange=True, tickfont=dict(color=tick_c), gridcolor="rgba(255,255,255,0.06)" if dark_mode else "rgba(0,0,0,0.06)")
+    fig.update_yaxes(fixedrange=True, tickfont=dict(color=text_c))
     fig.update_layout(
         height=max(360, len(themes) * 28),
-        title="테마별 최근 20일 평균 수익률 (%)",
+        plot_bgcolor=bg,
+        paper_bgcolor=bg,
+        font=dict(color=text_c),
+        title="섹터별 최근 20일 평균 수익률 (%)",
         xaxis_title="20일 평균 수익률 (%)",
         dragmode=False,
-        margin=dict(l=10, r=40, t=40, b=10),
+        margin=dict(l=10, r=45, t=40, b=10),
     )
     st.plotly_chart(fig, key="theme_bar", config={"displayModeBar": False, "scrollZoom": False})
 
@@ -753,25 +842,24 @@ def render_themes():
         [
             {
                 "시장": t["market"],
-                "테마": t["theme"],
-                "테마 사이클": t["cycle_label"],
+                "섹터": t["theme"],
+                "사이클 국면": t["cycle_label"],
                 "20일 평균": f"{t['avg_r20']:+.1f}%",
                 "60일 평균": f"{t['avg_r60']:+.1f}%",
-                "사이클 분포(1/2/3/4단계)": f"{t['s1']} / {t['s2']} / {t['s3']} / {t['s4']}",
-                "매수 추천": f"{t['n_buy']}종목",
-                "추천 · 대장 종목": ", ".join(x["name"] for x in t["leaders"]),
+                "국면 분포(1/2/3/4)": f"{t['s1']} / {t['s2']} / {t['s3']} / {t['s4']}",
+                "매수 시그널": f"{t['n_buy']}종목",
+                "선도 종목": ", ".join(x["name"] for x in t["leaders"]),
             }
             for t in themes
         ]
     )
     st.dataframe(tbl, hide_index=True, width="stretch")
 
-    # 3. 선택한 테마 소속 종목 전체 보기
-    st.markdown("### 🔎 테마별 소속 종목 자세히 보기")
+    st.markdown("### 섹터별 구성 종목 상세")
     th_labels = [f"{t['market']} {t['theme']} — {t['cycle_label']}" for t in themes]
-    sel_i = st.selectbox("테마 선택", range(len(themes)), format_func=lambda idx: th_labels[idx])
+    sel_i = st.selectbox("섹터 선택", range(len(themes)), format_func=lambda idx: th_labels[idx])
     sel_th = themes[sel_i]
-    st.caption(f"💡 {sel_th['cycle_guide']}  (갱신: {scanned_at})")
+    st.caption(f"{sel_th['cycle_guide']}  (갱신: {scanned_at})")
 
     st_rows = [
         {
@@ -780,20 +868,19 @@ def render_themes():
             "현재가": fmt_price(x["price"], x["ticker"]),
             "등락률": f"{x['chg']:+.1f}%",
             "20일 수익": f"{x['ret20']:+.1f}%",
-            "일봉 사이클": x["stage_label"],
-            "추천 상태": {"BUY": f"🔥 매수({x['n_buy']}명)", "WATCH": "👀 임박", "NONE": "⏸ 관망"}[x["tier"]],
-            "매수 신호 트레이더": x["buy_strats"],
-            "참고 손절가": fmt_price(x["stop_ref"], x["ticker"]),
+            "추세 국면": x["stage_label"],
+            "등급": {"BUY": f"매수({x['n_buy']})", "WATCH": "워치", "NONE": "대기"}[x["tier"]],
+            "발생 모델": x["buy_strats"],
+            "리스크 방어선": fmt_price(x["stop_ref"], x["ticker"]),
         }
         for x in sel_th["stocks"]
     ]
     st.dataframe(pd.DataFrame(st_rows), hide_index=True, width="stretch")
 
-    # 해당 테마 소속 종목 빠른 이동 버튼
     btn_cols = st.columns(min(len(sel_th["stocks"]), 4))
     for idx, x in enumerate(sel_th["stocks"]):
         btn_cols[idx % len(btn_cols)].button(
-            f"📊 {x['name']}",
+            f"{x['name']} 분석",
             key=f"th_detail_{sel_th['theme']}_{x['ticker']}",
             on_click=jump_to_stock,
             args=(x["name"], x["ticker"]),
@@ -801,17 +888,17 @@ def render_themes():
         )
 
 
-# ============================ 화면 3: 개별 종목 분석 ============================
+# ============================ 화면 4: 종목 리서치 ============================
 def render_stock_detail():
     ticker = c_resolve(query)
     if not ticker:
-        st.info("왼쪽에서 종목을 선택하거나 입력해 주세요.")
+        st.info("좌측 메뉴 또는 상단 검색에서 종목을 선택해 주세요.")
         return
 
-    with st.spinner("일봉 데이터를 불러오는 중..."):
+    with st.spinner("종목 시세 및 정량 모델 계산 중..."):
         raw = c_load(ticker, period)
     if raw.empty or len(raw) < 60:
-        st.error(f"'{query}' ({ticker}) 데이터를 불러오지 못했습니다. 종목명이나 코드를 확인해 주세요.")
+        st.error(f"'{query}' ({ticker}) 시세 데이터를 불러오지 못했습니다. 종목코드 또는 티커를 확인하세요.")
         return
 
     kr = is_korean(ticker)
@@ -825,7 +912,7 @@ def render_stock_detail():
     last, prev = d.iloc[-1], d.iloc[-2]
     chg = (last["Close"] / prev["Close"] - 1) * 100
 
-    # 모바일에서도 사이드바 열지 않고 바로 종목 변경 가능
+    # 모바일 빠른 종목 검색
     def _sync_mobile_pick():
         st.session_state["pick"] = st.session_state["mobile_pick"]
 
@@ -834,10 +921,10 @@ def render_stock_detail():
         if val:
             st.session_state["custom_query"] = val
 
-    with st.expander("🔎 다른 종목 빠르게 검색 · 변경"):
+    with st.expander("종목 빠르게 검색 · 전환"):
         q_c1, q_c2 = st.columns([2, 1])
         q_c1.selectbox(
-            "종목 목록에서 고르기",
+            "종목 목록",
             QUICK_OPTS,
             index=QUICK_OPTS.index(st.session_state["pick"]),
             key="mobile_pick",
@@ -845,91 +932,43 @@ def render_stock_detail():
         )
         if st.session_state["pick"] == "직접 입력":
             q_c2.text_input(
-                "코드/티커 입력",
+                "코드 / 티커",
                 value=st.session_state["custom_query"],
                 key="mobile_q",
                 on_change=_sync_mobile_q,
             )
 
     h1, h2 = st.columns([3, 1.2])
-    h1.subheader(f"{name}  ({ticker})  ·  🏷️ {th_name}")
-    src_lbl = "네이버 실시간 반영" if kr else "미국 1분봉 실시간(프리·정규·애프터)"
-    h1.caption(f"일봉 기준 ({src_lbl}) · 마지막 봉: {d.index[-1].strftime('%Y-%m-%d')} · 갱신: {now_kst_str()} KST")
+    h1.subheader(f"{name}  ({ticker})  ·  {th_name}")
+    src_lbl = "국내 실시간 반영" if kr else "미국 1분봉 실시간(프리·정규·애프터)"
+    h1.caption(f"{src_lbl} · 마지막 일봉: {d.index[-1].strftime('%Y-%m-%d')} · 갱신 {now_kst_str()} KST")
     h2.metric("현재가", fmt_price(last["Close"], ticker), f"{chg:+.2f}%")
 
     v_title, v_level, v_desc = sig["verdict"]
     banner_fn = {"success": st.success, "warning": st.warning, "error": st.error, "info": st.info}[v_level]
     banner_fn(f"### {v_title}\n{v_desc}")
 
-    # 매수 관점 (단기 vs 스윙 vs 중장기) & 거시 반영 전망 박스
     hz = sig["horizon"]
     with st.container(border=True):
-        st.markdown(f"#### ⏱ 추천 매수 · 보유 관점: {hz['tag']}")
+        st.markdown(f"#### 권장 보유 관점 · {hz['tag']}")
         st.markdown(hz["reason"])
-        st.caption(f"🌐 **거시 경제 반영**: {sig['macro_summary']}")
+        st.caption(f"거시 레짐 반영: {sig['macro_summary']}")
 
-    # 각 매수 관점별 매수 · 매도 타점 3카드 (단기 / 스윙 / 중장기)
-    st.markdown("### 🎯 매수 관점별 매수 · 매도 타점 가이드")
-    p_cols = st.columns(3)
-    for col, pl in zip(p_cols, sig["plans"]):
-        with col.container(border=True):
-            st.markdown(f"#### {pl['title']}  `{pl['period']}`")
-            st.markdown(f"**{pl['fit']}**")
-            st.markdown(
-                f"- 🟢 **매수 타점**: **{fmt_price(pl['buy_price'], ticker)}** ({pl['buy_dist_pct']:+.1f}%)  \n"
-                f"  *{pl['buy_note']}*\n"
-                f"- 💰 **목표 매도가**: **{fmt_price(pl['target_price'], ticker)}** (**{pl['target_pct']:+.1f}%**)  \n"
-                f"  *{pl['target_note']}*\n"
-                f"- 🛡️ **손절가**: **{fmt_price(pl['stop_price'], ticker)}** (**{pl['stop_pct']:.1f}%**)  \n"
-                f"  *{pl['stop_note']}*"
-            )
-            st.caption(f"⚖️ 예상 손익비: **{pl['rr']:.1f} : 1**")
+    # ---------------- 차트 (멀티 타임프레임: 분봉 1/5/15/30/60분 + 일봉 + 주봉 & 5가지 차트 뷰) ----------------
+    st.markdown("### 인터랙티브 차트")
 
-    c1, c2, c3, c4 = st.columns(4)
-    stg = sig["stage"]
-    stg_title, stg_guide, _ = STAGE_INFO[stg]
-    c1.metric("일봉 추세 사이클", stg_title.split(" (")[0])
-    c1.caption(stg_guide)
+    tf_c1, tf_c2, tf_c3, tf_c4 = st.columns([1.2, 1.8, 1.5, 0.9])
+    tf_group = tf_c1.radio("주기", ["분봉", "일봉", "주봉"], index=1, horizontal=True, label_visibility="collapsed", key="tf_group")
 
-    sup, res = sig["nearest_sup"], sig["nearest_res"]
-    if sup:
-        c2.metric("가까운 지지선 (받쳐줄 자리)", fmt_price(sup["price"], ticker), f"{sup['dist_pct']:+.1f}%", delta_color="off")
+    if tf_group == "분봉":
+        min_lbl = tf_c2.radio("분봉 단위", list(INTRADAY_OPTS.keys()), index=1, horizontal=True, label_visibility="collapsed", key="min_unit")
+    elif tf_group == "일봉":
+        range_lbl = tf_c2.radio("일봉 기간", list(DAILY_RANGES.keys()), index=2, horizontal=True, label_visibility="collapsed", key="daily_range")
     else:
-        c2.metric("가까운 지지선", "-")
-    if res:
-        c3.metric("가까운 저항선 (막힐 자리)", fmt_price(res["price"], ticker), f"{res['dist_pct']:+.1f}%", delta_color="off")
-    else:
-        c3.metric("가까운 저항선", "-")
+        wk_lbl = tf_c2.radio("주봉 기간", list(WEEKLY_RANGES.keys()), index=1, horizontal=True, label_visibility="collapsed", key="wk_range")
 
-    stop_pct = (sig["stop_ref"] / last["Close"] - 1) * 100
-    c4.metric(f"참고 손절가 ({sig['stop_label']})", fmt_price(sig["stop_ref"], ticker), f"{stop_pct:.1f}%", delta_color="off")
-    c4.caption("매수 시 손실을 제한하는 참고 가격")
-
-    # 10대 트레이더 신호판
-    n_buy = sum(1 for c in sig["cards"] if c["status"] == "BUY_NOW")
-    n_hold = sum(1 for c in sig["cards"] if c["status"] == "HOLD")
-    n_sell = sum(1 for c in sig["cards"] if c["status"] == "SELL_NOW")
-    st.markdown(f"### 🎯 10대 유명 트레이더 매수 · 매도 타이밍  *(매수 {n_buy} · 보유 {n_hold} · 매도 {n_sell})*")
-    rows = []
-    for card in sig["cards"]:
-        m = card["metrics"]
-        rows.append(
-            {
-                "트레이더 / 전략": f"{card['trader']} · {card['title']}",
-                "유형": card["style"],
-                "현재 신호": STATUS_BADGE[card["status"]],
-                "🟢 매수 타점": card["buy_target"],
-                "🔴 매도·손절 타점": card["sell_target"],
-                "언제 사고 팔까? (기준 가격)": card["action_guide"],
-                "과거 승률": f"{m['승률(%)']:.0f}% ({m['거래수']}회)" if m["거래수"] else "-",
-                "평균 수익/회": f"{m['기대값(%)']:+.2f}%" if m["거래수"] else "-",
-                "기간 수익률": f"{m['총수익률(%)']:+.1f}%" if m["거래수"] else "-",
-            }
-        )
-    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
-
-    # ---------------- 토스 스타일 모바일 친화 차트 ----------------
-    st.markdown("### 📊 차트 & 매매 타점 (토스 스타일)")
+    chart_view = tf_c3.selectbox("차트 뷰", CHART_VIEWS, index=0, label_visibility="collapsed", key="chart_view")
+    allow_zoom = tf_c4.toggle("확대/이동", value=False, key="chart_zoom", help="모바일 스크롤 오작동 방지를 위해 기본 잠금 상태입니다.")
 
     def _default_idx():
         for i, c in enumerate(sig["cards"]):
@@ -937,97 +976,169 @@ def render_stock_detail():
                 return i
         return max(range(len(sig["cards"])), key=lambda i: sig["cards"][i]["metrics"]["총수익률(%)"])
 
-    # 1줄: 토스 스타일 기간 선택 + 차트 스타일(라인/캔들) + 줌 잠금 해제
-    r_c1, r_c2, r_c3 = st.columns([2.2, 1.3, 1.0])
-    range_lbl = r_c1.radio("차트 기간", list(CHART_RANGES.keys()), index=2, horizontal=True, label_visibility="collapsed", key="toss_range")
-    style_lbl = r_c2.radio("차트 스타일", ["📈 라인 (토스)", "🕯️ 캔들"], index=0, horizontal=True, label_visibility="collapsed", key="toss_style")
-    allow_zoom = r_c3.toggle("🔍 확대/이동", value=False, key="toss_zoom", help="모바일 스크롤 중 실수 줌을 막기 위해 기본 잠금 상태입니다.")
-
     keys = [c["key"] for c in sig["cards"]]
-    label_map = {c["key"]: f"{c['trader']} — {c['title']} ({STATUS_BADGE[c['status']]})" for c in sig["cards"]}
-    ch_l, ch_r = st.columns([1.4, 1.4])
-    sel_key = ch_l.selectbox(
-        "차트에 매수(▲)·매도(▼) 화살표 표시할 트레이더",
-        keys,
-        index=_default_idx(),
-        format_func=lambda k: label_map[k],
-    )
-    plan_opts = ["지지/저항선만", "⚡ 단기 타점선", "🌊 스윙 타점선", "🌳 중장기 타점선"]
-    rec_key_idx = {"short": 1, "swing": 2, "long": 3}.get(sig["rec_plan"]["key"], 2)
-    plan_pick = ch_r.radio("차트 타점선 표시", plan_opts, index=rec_key_idx, horizontal=True)
-    plan_overlay = None if plan_pick == "지지/저항선만" else sig["plans"][plan_opts.index(plan_pick) - 1]
+    label_map = {c["key"]: f"{c['trader']} ({STATUS_BADGE[c['status']]})" for c in sig["cards"]}
+    sup, res = sig["nearest_sup"], sig["nearest_res"]
 
-    sel_card = next(c for c in sig["cards"] if c["key"] == sel_key)
+    if tf_group == "일봉":
+        ch_l, ch_r = st.columns([1.3, 1.5])
+        sel_key = ch_l.selectbox("차트 시그널 마커 (진입▲ · 청산▼)", keys, index=_default_idx(), format_func=lambda k: label_map[k])
+        plan_opts = ["지지/저항선", "단기 타점선", "스윙 타점선", "중장기 타점선"]
+        rec_key_idx = {"short": 1, "swing": 2, "long": 3}.get(sig["rec_plan"]["key"], 2)
+        plan_pick = ch_r.radio("가격 가이드선", plan_opts, index=rec_key_idx, horizontal=True)
+        plan_overlay = None if plan_pick == "지지/저항선" else sig["plans"][plan_opts.index(plan_pick) - 1]
+        sel_card = next(c for c in sig["cards"] if c["key"] == sel_key)
 
-    want_bars = CHART_RANGES[range_lbl]
-    max_bars = min(want_bars, len(d))
-    view = d.tail(max_bars)
-    offset = len(d) - len(view)
-    stage_slice = sig["stage_df"]["stage"].iloc[offset:]
+        max_bars = min(DAILY_RANGES[range_lbl], len(d))
+        view = d.tail(max_bars)
+        offset = len(d) - len(view)
+        stage_slice = sig["stage_df"]["stage"].iloc[offset:]
+        period_tag = f"일봉 · {range_lbl}"
+        fig = build_chart(
+            view=view, tk=ticker, chart_view=chart_view, intraday=False, dark=dark_mode,
+            stage_slice=stage_slice, trades=sel_card["trades"], offset=offset,
+            sup=sup, res=res, show_bg=show_bg, plan_overlay=plan_overlay, allow_zoom=allow_zoom,
+        )
+    elif tf_group == "주봉":
+        sel_card = sig["cards"][_default_idx()]
+        with st.spinner("주봉 데이터 로딩 중..."):
+            raw_wk = c_load_tf(ticker, "1wk", "5y")
+        if raw_wk.empty or len(raw_wk) < 10:
+            st.warning("주봉 데이터를 불러올 수 없습니다.")
+            view = d.tail(130)
+            fig = build_chart(view=view, tk=ticker, chart_view=chart_view, intraday=False, dark=dark_mode, allow_zoom=allow_zoom)
+        else:
+            d_wk = add_indicators(raw_wk, intraday=False)
+            view = d_wk.tail(min(WEEKLY_RANGES[wk_lbl], len(d_wk)))
+            fig = build_chart(view=view, tk=ticker, chart_view=chart_view, intraday=False, dark=dark_mode, show_bg=False, allow_zoom=allow_zoom)
+        period_tag = f"주봉 · {wk_lbl}"
+    else:
+        sel_card = sig["cards"][_default_idx()]
+        iv_code, iv_per = INTRADAY_OPTS[min_lbl]
+        span_opts = {"당일": 1, "최근 2일": 2, "최근 5일": 5, "전체": 99}
+        span_lbl = st.radio("분봉 표시 범위", list(span_opts.keys()), index=1, horizontal=True, key="min_span")
+        with st.spinner(f"{min_lbl}봉 데이터 로딩 중..."):
+            raw_m = c_load_tf(ticker, iv_code, iv_per)
+        if raw_m.empty or len(raw_m) < 5:
+            st.warning(f"{min_lbl}봉 데이터를 불러올 수 없습니다. 일봉으로 확인해 주세요.")
+            view = d.tail(65)
+            fig = build_chart(view=view, tk=ticker, chart_view=chart_view, intraday=False, dark=dark_mode, allow_zoom=allow_zoom)
+        else:
+            d_m = add_indicators(raw_m, intraday=True)
+            days_want = span_opts[span_lbl]
+            uniq_days = sorted(set(d_m.index.date))
+            keep_days = set(uniq_days[-days_want:]) if days_want < 99 else set(uniq_days)
+            view = d_m[[ts.date() in keep_days for ts in d_m.index]]
+            if len(view) < 5:
+                view = d_m.tail(min(120, len(d_m)))
+            fig = build_chart(view=view, tk=ticker, chart_view=chart_view, intraday=True, dark=dark_mode, show_bg=False, allow_zoom=allow_zoom)
+        period_tag = f"{min_lbl}봉 · {span_lbl} (VWAP · EMA9/20)"
 
-    # 토스 스타일 기간 등락 한 줄 요약
     p_start = float(view["Close"].iloc[0])
     p_end = float(view["Close"].iloc[-1])
     p_diff = p_end - p_start
     p_ret = (p_end / p_start - 1) * 100
     diff_str = f"{p_diff:+,.0f}원" if kr else f"{p_diff:+,.2f}$"
     ret_color = UP if p_ret >= 0 else DOWN
+    sub_c = "#8b949e" if dark_mode else "#6b7684"
     st.markdown(
-        f"<div style='font-size:0.95rem; margin-bottom:0.2rem;'>"
-        f"<b>{range_lbl} 수익률</b> "
-        f"<span style='color:{ret_color}; font-weight:700;'>{p_ret:+.1f}% ({diff_str})</span>"
-        f" · <span style='color:#6b7684; font-size:0.85rem;'>손가락으로 눌러 날짜별 가격 확인 (실수 줌 방지 잠금 {'해제' if allow_zoom else '적용 중'})</span>"
+        f"<div style='font-size:0.92rem; margin-bottom:0.2rem;'>"
+        f"<b>{period_tag}</b> · "
+        f"<span style='color:{ret_color}; font-weight:700;'>{p_ret:+.2f}% ({diff_str})</span>"
+        f" · <span style='color:{sub_c}; font-size:0.84rem;'>{chart_view} 뷰 · 줌 잠금 {'해제' if allow_zoom else '활성'}</span>"
         f"</div>",
         unsafe_allow_html=True,
     )
 
-    fig = build_simple_chart(
-        view=view,
-        stage_slice=stage_slice,
-        trades=sel_card["trades"],
-        offset=offset,
-        tk=ticker,
-        sup=sup,
-        res=res,
-        show_bg=show_bg,
-        plan_overlay=plan_overlay,
-        chart_style="line" if "라인" in style_lbl else "candle",
-        allow_zoom=allow_zoom,
-    )
     chart_cfg = (
         {"displayModeBar": True, "scrollZoom": True, "responsive": True}
         if allow_zoom
         else {"displayModeBar": False, "scrollZoom": False, "doubleClick": False, "responsive": True}
     )
-    st.plotly_chart(fig, key="simple_chart", config=chart_cfg)
-    st.caption(f"💡 **{sel_card['summary']}**  |  배경색: ⬜ 1단계 바닥 · 🟩 2단계 상승 · 🟧 3단계 천장 · 🟥 4단계 하락")
+    st.plotly_chart(fig, key="main_chart", config=chart_cfg)
+
+    # ---------------- 핵심 4지표 + 매수 관점별 타점 3카드 ----------------
+    c1, c2, c3, c4 = st.columns(4)
+    stg = sig["stage"]
+    stg_title, stg_guide, _ = STAGE_INFO[stg]
+    c1.metric("일봉 추세 국면", stg_title.split(" (")[0])
+    c1.caption(stg_guide)
+    if sup:
+        c2.metric("주요 지지선", fmt_price(sup["price"], ticker), f"{sup['dist_pct']:+.1f}%", delta_color="off")
+    else:
+        c2.metric("주요 지지선", "-")
+    if res:
+        c3.metric("주요 저항선", fmt_price(res["price"], ticker), f"{res['dist_pct']:+.1f}%", delta_color="off")
+    else:
+        c3.metric("주요 저항선", "-")
+    stop_pct = (sig["stop_ref"] / last["Close"] - 1) * 100
+    c4.metric(f"리스크 방어선 ({sig['stop_label']})", fmt_price(sig["stop_ref"], ticker), f"{stop_pct:.1f}%", delta_color="off")
+
+    st.markdown("### 보유 관점별 진입 · 청산 타점")
+    p_cols = st.columns(3)
+    for col, pl in zip(p_cols, sig["plans"]):
+        with col.container(border=True):
+            st.markdown(f"#### {pl['title']}  `{pl['period']}`")
+            st.markdown(f"**{pl['fit']}**")
+            st.markdown(
+                f"- **진입 타점**: **{fmt_price(pl['buy_price'], ticker)}** ({pl['buy_dist_pct']:+.1f}%)  \n"
+                f"  *{pl['buy_note']}*\n"
+                f"- **목표 청산가**: **{fmt_price(pl['target_price'], ticker)}** (**{pl['target_pct']:+.1f}%**)  \n"
+                f"  *{pl['target_note']}*\n"
+                f"- **리스크 손절가**: **{fmt_price(pl['stop_price'], ticker)}** (**{pl['stop_pct']:.1f}%**)  \n"
+                f"  *{pl['stop_note']}*"
+            )
+            st.caption(f"예상 손익비(R:R): **{pl['rr']:.1f} : 1**")
+
+    # ---------------- 멀티 팩터 퀀트 모델 시그널 테이블 ----------------
+    n_buy = sum(1 for c in sig["cards"] if c["status"] == "BUY_NOW")
+    n_hold = sum(1 for c in sig["cards"] if c["status"] == "HOLD")
+    n_sell = sum(1 for c in sig["cards"] if c["status"] == "SELL_NOW")
+    st.markdown(f"### 멀티 팩터 퀀트 시그널 (10개 모델 · 매수 {n_buy} · 유지 {n_hold} · 매도 {n_sell})")
+    rows = []
+    for card in sig["cards"]:
+        m = card["metrics"]
+        rows.append(
+            {
+                "정량 모델": f"{card['trader']} · {card['title']}",
+                "팩터 유형": card["style"],
+                "현재 상태": STATUS_BADGE[card["status"]],
+                "진입 기준가": card["buy_target"],
+                "청산·손절가": card["sell_target"],
+                "시그널 조건 및 기준가": card["action_guide"],
+                "승률": f"{m['승률(%)']:.0f}% ({m['거래수']}회)" if m["거래수"] else "-",
+                "기대값/회": f"{m['기대값(%)']:+.2f}%" if m["거래수"] else "-",
+                "기간 수익률": f"{m['총수익률(%)']:+.1f}%" if m["거래수"] else "-",
+            }
+        )
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
 
     col_a, col_b = st.columns(2)
     with col_a:
-        with st.expander(f"📄 '{sel_card['trader']}' 최근 매매 기록 ({len(sel_card['trades'])}건)"):
+        with st.expander(f"선택 모델('{sel_card['trader']}') 백테스트 매매 이력 ({len(sel_card['trades'])}건)"):
             if sel_card["trades"]:
                 rec = [
                     {
-                        "매수일": d.index[t.entry_idx].strftime("%Y-%m-%d"),
-                        "매수가": fmt_price(t.entry_price, ticker),
-                        "매도일": "-" if t.reason == "보유중(평가)" else d.index[t.exit_idx].strftime("%Y-%m-%d"),
-                        "매도가": fmt_price(t.exit_price, ticker),
+                        "진입일": d.index[t.entry_idx].strftime("%Y-%m-%d"),
+                        "진입가": fmt_price(t.entry_price, ticker),
+                        "청산일": "-" if t.reason == "보유중(평가)" else d.index[t.exit_idx].strftime("%Y-%m-%d"),
+                        "청산가": fmt_price(t.exit_price, ticker),
                         "수익률": f"{t.ret * 100:+.1f}%",
-                        "상태": t.reason,
+                        "사유": t.reason,
                     }
                     for t in reversed(sel_card["trades"][-20:])
                 ]
                 st.dataframe(pd.DataFrame(rec), hide_index=True, width="stretch")
             else:
-                st.caption("선택한 기간에 발생한 매매가 없습니다.")
+                st.caption("선택 기간 내 발생한 거래 이력이 없습니다.")
 
     with col_b:
-        with st.expander("🌐 전체 시장 분위기 (코스피 · 코스닥 · 나스닥 · VIX)"):
+        with st.expander("글로벌 주요 지수 스냅샷"):
             mk = c_market()
             if mk:
                 mcols = st.columns(3)
                 for idx, m in enumerate(mk):
-                    trend_txt = "20일선 위(양호)" if m["above_ma20"] else "20일선 아래(약세)"
+                    trend_txt = "20일선 상회" if m["above_ma20"] else "20일선 하회"
                     mcols[idx % 3].metric(
                         m["name"],
                         f"{m['last']:,.1f}",
@@ -1036,19 +1147,13 @@ def render_stock_detail():
                         help=trend_txt,
                     )
 
-    with st.expander("📖 일봉 4단계 사이클 & 10대 트레이더 전략 쉽게 이해하기"):
+    with st.expander("정량 국면(Stage 1~4) 및 모델 구조 안내"):
         st.markdown(
             """
-**1. 일봉 4단계 사이클 (스탠 와인스타인)**
-- ⬜ **1단계 (바닥 다지기)**: 하락을 멈추고 옆으로 기는 구간 → 아직 성급히 사지 않고 기다립니다.
-- 🟩 **2단계 (상승 추세)**: 150일선 위로 올라타며 우상향하는 구간 → **매수와 보유에 가장 유리합니다.**
-- 🟧 **3단계 (천장권)**: 상승 탄력이 떨어지고 흔들리는 구간 → 신규 매수를 줄이고 수익을 챙길 준비를 합니다.
-- 🟥 **4단계 (하락 추세)**: 150일선 아래로 꺾여 내려가는 구간 → **쉬는 구간(현금 보유)** 입니다.
-
-**2. 10대 트레이더 전략 유형**
-- **추세·돌파형** (와인스타인 · 제시 리버모어 · 터틀 · 니콜라스 다바스): 저항선·신고가 돌파 시 진입, 추세가 깨지면 매도
-- **강한 주도주형** (윌리엄 오닐 · 마크 미너비니 · 쿨라매기): 이미 강한 상승 추세의 주도주가 거래량과 함께 뻗어 나갈 때 진입
-- **눌림목·반등형** (래리 코너스 · 존 볼린저 · 래리 윌리엄스): 단기 과매도 눌림이나 당일 변동성 돌파를 노리는 짧은 스윙
+- **Stage 1 (바닥·매집)**: 장기 하락 이후 횡보 구간 — 150일 이평선 돌파 전까지 관망
+- **Stage 2 (상승 추세)**: 150일 이평선 상회 및 우상향 국면 — 추세·모멘텀 모델의 핵심 공략 구간
+- **Stage 3 (고점·분산)**: 상승 탄력 둔화 구간 — 신규 진입 축소 및 트레일링 스톱 관리
+- **Stage 4 (하락 추세)**: 150일 이평선 하회 국면 — 현금 비중 확대 및 진입 보류
 """
         )
 
@@ -1056,11 +1161,11 @@ def render_stock_detail():
 def _render_active_page():
     if st.session_state["page"] != page:
         st.rerun(scope="app")
-    if page == "⭐ 오늘의 매수 추천":
+    if page == "시그널 스크리너":
         render_recommender()
-    elif page == "🌐 시장 상황 · 거시 전망":
+    elif page == "거시 · 마켓 브리핑":
         render_macro()
-    elif page == "🔥 유망 테마 · 사이클":
+    elif page == "섹터 로테이션":
         render_themes()
     else:
         render_stock_detail()
