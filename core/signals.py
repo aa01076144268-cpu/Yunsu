@@ -13,73 +13,73 @@ from .strategies import run_strategy
 SIMPLE_STRATEGIES = [
     {
         "key": "weinstein",
-        "trader": "Stage-2 추세 전환",
-        "title": "150일 이평 국면 돌파",
+        "trader": "스탠 와인스타인",
+        "title": "상승 추세 진입 (150일선)",
         "style": "중기 추세",
-        "summary": "150일 이동평균선 상향 돌파 및 2단계 상승 국면 진입 시 매수, 150일선 이탈 시 청산",
+        "summary": "150일 평균선을 뚫고 상승 추세(2단계)로 돌아설 때 매수, 150일선 아래로 내려가면 매도",
     },
     {
         "key": "livermore",
-        "trader": "50일 피벗 돌파",
-        "title": "중기 저항선 거래량 돌파",
+        "trader": "제시 리버모어",
+        "title": "50일 신고가 돌파",
         "style": "중기 돌파",
-        "summary": "50일 최고가(피벗)를 평균 거래량 1.3배 이상으로 돌파 시 매수, 20일선 이탈 또는 -8% 손절",
+        "summary": "최근 50일 최고가를 평소보다 많은 거래량(1.3배)으로 뚫을 때 매수, 20일선 이탈·-8% 손절",
     },
     {
         "key": "turtle",
-        "trader": "돈치안 채널 돌파",
-        "title": "20일 고점 돌파 · 10일 청산",
-        "style": "추세 추종",
-        "summary": "20일 최고가 돌파 시 매수, 10일 최저가 이탈 또는 2ATR 트레일링 스톱 청산",
+        "trader": "리처드 데니스 (터틀)",
+        "title": "20일 신고가 돌파",
+        "style": "추세 돌파",
+        "summary": "최근 20일 최고가를 뚫으면 매수, 10일 최저가를 깨거나 변동폭(2ATR)만큼 하락하면 매도",
     },
     {
         "key": "oneil",
-        "trader": "52주 신고가 모멘텀",
-        "title": "신고가 근접 대량거래 돌파",
-        "style": "주도주 모멘텀",
-        "summary": "52주 고점 대비 -15% 이내·50일선 상회 종목이 거래량 1.5배로 20일 고점 돌파 시 매수, -7% 손절",
+        "trader": "윌리엄 오닐",
+        "title": "신고가 강세주 돌파",
+        "style": "주도주 상승",
+        "summary": "1년 최고가 근처에서 50일선 위에 있는 강한 종목이 대량 거래(1.5배)로 돌파할 때 매수, -7% 손절",
     },
     {
         "key": "minervini",
-        "trader": "정배열 주도주",
-        "title": "7팩터 정배열 거래량 돌파",
+        "trader": "마크 미너비니",
+        "title": "정배열 주도주 돌파",
         "style": "성장주 스윙",
-        "summary": "장기 이동평균 정배열 7개 조건 충족 후 거래량 동반 20일 고점 돌파 시 매수, 50일선 이탈/-8% 손절",
+        "summary": "이동평균선이 상승 순서대로 예쁘게 정렬(7조건)된 종목이 거래량과 함께 돌파할 때 매수, 50일선 이탈·-8% 손절",
     },
     {
         "key": "qullamaggie",
-        "trader": "단기 EMA 모멘텀",
-        "title": "강세 주도주 단기 돌파",
-        "style": "단기 모멘텀",
-        "summary": "60일 저점 대비 +30% 이상 강세 종목이 10/20EMA 상단에서 5일 고점 돌파 시 매수, 10EMA 이탈 청산",
+        "trader": "크리스티안 쿨라매기",
+        "title": "급등주 눌림 돌파",
+        "style": "단기 강세",
+        "summary": "최근 60일간 +30% 이상 강하게 오른 종목이 짧게 쉬었다가 5일 고점을 뚫을 때 매수, 10일선 이탈 매도",
     },
     {
         "key": "darvas",
-        "trader": "변동성 수축 박스",
-        "title": "15일 좁은 박스 상단 돌파",
+        "trader": "니콜라스 다바스",
+        "title": "좁은 박스권 돌파",
         "style": "박스 돌파",
-        "summary": "15일 가격 변동폭이 15% 이내로 수축된 후 거래량 동반 상단 돌파 시 매수, 박스 하단 이탈 청산",
+        "summary": "15일간 가격 변동이 15% 이내로 조용히 모인 뒤 거래량과 함께 위로 뚫을 때 매수, 박스 아래로 깨지면 매도",
     },
     {
         "key": "rsi2",
-        "trader": "RSI-2 과매도 회귀",
-        "title": "상승장 단기 눌림 반등",
-        "style": "단기 평균회귀",
-        "summary": "200일선 상회 상승 추세에서 RSI(2) 10 미만 과매도 눌림 시 매수, 5일선 회복 시 단기 청산",
+        "trader": "래리 코너스",
+        "title": "상승장 단기 눌림목",
+        "style": "단기 반등",
+        "summary": "장기 상승 추세(200일선 위)에서 단기적으로 잠깐 많이 빠졌을 때 매수, 5일선 회복 시 빠르게 매도",
     },
     {
         "key": "bb_revert",
-        "trader": "볼린저 밴드 회귀",
-        "title": "하단 밴드 이탈 반등",
-        "style": "박스권 회귀",
-        "summary": "종가가 볼린저 하단 밴드를 이탈해 과매도 진입 시 매수, 20일 중심선 회복 시 청산(-8% 손절)",
+        "trader": "존 볼린저",
+        "title": "과매도 반등 매수",
+        "style": "박스권 반등",
+        "summary": "가격이 평소 변동 범위(볼린저 하단) 아래로 과하게 빠졌을 때 매수, 중간선(20일선) 회복 시 매도",
     },
     {
         "key": "vol_breakout",
-        "trader": "변동성 돌파",
-        "title": "전일 변동폭 비례 당일 돌파",
-        "style": "초단기 스윙",
-        "summary": "5일선 상회 상태에서 당일 시가 + 전일 변동폭×0.5 돌파 및 종가 유지 시 매수, 익일 시가 청산",
+        "trader": "래리 윌리엄스",
+        "title": "당일 변동성 돌파",
+        "style": "초단기(1박2일)",
+        "summary": "5일선 위에서 '오늘 시가 + 어제 변동폭의 절반'을 뚫고 마감할 때 매수, 다음 날 아침 시가에 매도",
     },
 ]
 
@@ -439,89 +439,89 @@ def evaluate_daily_signals(
     if macro:
         w_title = macro["weather"][0]
         if m_score >= 25:
-            macro_notes.append(f"거시 환경 양호({w_title}) → 추세·돌파 신뢰도 높음")
+            macro_notes.append(f"시장 분위기 양호({w_title}) → 매수 신호 신뢰도 높음")
         elif m_score < -35:
-            macro_notes.append(f"거시 역풍({w_title}, {m_score:+d}점) → 보수적 기준 적용(소액·짧은 대응)")
+            macro_notes.append(f"시장 분위기 약세({w_title}, {m_score:+d}점) → 소액·짧은 대응 권장")
         elif m_score < -10:
-            macro_notes.append(f"거시 경계({w_title}, {m_score:+d}점) → 분할 매수·엄격한 손절 필요")
+            macro_notes.append(f"시장 경계 구간({w_title}, {m_score:+d}점) → 나누어 사고 손절 엄수")
         else:
-            macro_notes.append(f"거시 혼조({w_title}) → 종목 선별 대응")
+            macro_notes.append(f"시장 혼조({w_title}) → 강한 종목 위주 선별")
         if high_rate and rate_sensitive:
-            macro_notes.append(f"고금리(미10년물 {tnx['last']:.2f}%)로 성장/기술주 변동성 확대 유의")
+            macro_notes.append(f"미국 금리 높음({tnx['last']:.2f}%) → 기술·성장주 변동성 주의")
         if high_vix:
-            macro_notes.append(f"VIX {vix['last']:.1f} 경계 구간 → 손절선 타이트하게 관리")
+            macro_notes.append(f"공포지수 VIX {vix['last']:.1f} → 평소보다 손절선 타이트하게 관리")
         if high_fx:
-            macro_notes.append(f"원/달러 {fx['last']:,.0f}원 고환율 → 외국인 수급 변동 유의")
-    macro_summary = " · ".join(macro_notes) if macro_notes else "거시 중립 기준"
+            macro_notes.append(f"원/달러 {fx['last']:,.0f}원 고환율 → 국내장 외국인 매도 주의")
+    macro_summary = " · ".join(macro_notes) if macro_notes else "시장 중립 기준"
 
     if cur_stage == 4 and n_buy == 0:
         verdict = (
-            "진입 보류 · 하락 추세 (Stage 4)",
+            "매수 보류 · 하락 추세 (4단계)",
             "error",
-            "일봉 추세가 4단계(하락 국면)입니다. 추세 반전이 확인될 때까지 현금 비중을 유지하는 방어적 대응이 유효합니다.",
+            "현재 주가가 4단계(하락 추세)입니다. 바닥을 미리 예측해 사기보다 추세가 상승으로 돌아설 때까지 현금을 지키는 편이 안전합니다.",
         )
     elif cur_stage == 4 and n_buy >= 1:
         verdict = (
-            "하락 추세 내 단기 반등 시그널 (보수적 접근)",
+            "하락장 속 단기 반등 신호 (주의)",
             "warning",
-            f"장기 추세는 하락(4단계)이나 {n_buy}개 퀀트 모델에서 단기 과매도 반등 시그널이 감지되었습니다. 단기 트레이딩 또는 관망을 권장합니다.",
+            f"큰 흐름은 하락 추세(4단계)지만 {n_buy}개 전략에서 단기 반등 신호가 나왔습니다. 길게 들고 가기보다 짧게 대응하거나 관망을 권장합니다.",
         )
     elif m_score < -35 and n_buy >= 1:
         if cur_stage == 2 and n_buy >= 2:
             verdict = (
-                "매수 시그널 · 거시 역풍 돌파 (분할 진입)",
+                "매수 신호 · 약세장 속 강세 종목 (분할 매수)",
                 "success",
-                f"거시 지표는 약세({m_score:+d}점)이나 2단계 상승 추세에서 {n_buy}개 모델이 동시 매수 시그널을 발생시켰습니다. 평소 절반 이하 비중으로 분할 진입을 권장합니다.",
+                f"전체 시장 분위기는 약세({m_score:+d}점)지만, 이 종목은 상승 추세(2단계)에서 {n_buy}개 전략이 동시에 매수 신호를 보냈습니다. 평소 절반 이하 금액으로 나누어 접근하세요.",
             )
         else:
             verdict = (
-                "단기 매수 시그널 · 거시 경계 (비중 축소)",
+                "단기 매수 신호 · 시장 분위기 주의 (소액 대응)",
                 "warning",
-                f"{n_buy}개 모델에서 매수 시그널이 발생했으나 거시 환경이 약세({m_score:+d}점)입니다. 추격 매수를 자제하고 소액·단기 관점으로 제한 대응하세요.",
+                f"{n_buy}개 전략에서 매수 신호가 나왔지만 현재 시장 전체 분위기가 좋지 않습니다({m_score:+d}점). 무리한 매수는 피하고 소액·단기로만 접근하세요.",
             )
     elif n_buy >= 2 or (cur_stage == 2 and n_buy >= 1):
-        extra = " 거시 경계 구간이므로 분할 진입 및 손절 기준 준수가 필요합니다." if m_score < -10 else ""
+        extra = " 시장 변동성이 다소 있으므로 나누어 사고 손절가를 꼭 지키세요." if m_score < -10 else ""
         verdict = (
-            "매수 시그널 포착",
+            "매수 신호 포착",
             "success",
-            f"10개 정량 모델 중 {n_buy}개 매수 시그널, {n_hold}개 포지션 유지 상태입니다.{extra} 하단 진입·손절 기준가를 참고하세요.",
+            f"대표 전략 10개 중 {n_buy}개에서 매수 신호, {n_hold}개에서 보유 유지 중입니다.{extra} 아래 매수·손절 가격을 참고하세요.",
         )
     elif n_sell >= 2 or (cur_stage == 3 and n_sell >= 1) or (m_score < -35 and n_sell >= 1):
         verdict = (
-            "매도 · 비중 축소 시그널",
+            "매도 · 비중 줄이기 검토",
             "warning",
-            f"추세 둔화와 함께 {n_sell}개 모델에서 청산 시그널이 발생했습니다. 보유 포지션의 차익 실현 또는 비중 축소를 검토하세요.",
+            f"상승 힘이 약해지며 {n_sell}개 전략에서 매도 신호가 나왔습니다. 보유 중이라면 수익을 챙기거나 비중을 줄일 시점입니다.",
         )
     elif n_hold >= 3 or (cur_stage == 2 and n_hold >= 1):
         if m_score < -35:
             verdict = (
-                "포지션 유지 · 거시 역풍 경계 (일부 익절 검토)",
+                "보유 유지 · 시장 약세 주의 (일부 수익 실현 검토)",
                 "warning",
-                f"개별 추세는 2단계 상승({n_hold}개 모델 유지)이나 거시 환경이 약세({m_score:+d}점)입니다. 수익 방어를 위해 트레일링 스톱을 상향 조정하세요.",
+                f"종목 자체는 2단계 상승({n_hold}개 전략 보유 중)이지만 시장 분위기가 약세({m_score:+d}점)입니다. 수익 중이라면 일부 익절하며 손절선을 올려 두세요.",
             )
         else:
             verdict = (
-                "상승 추세 유지 구간 (Hold)",
+                "상승 추세 보유 구간",
                 "info",
-                f"2단계 상승 추세가 지속 중이며 {n_hold}개 모델이 포지션을 유지하고 있습니다. 신규 진입은 눌림목 또는 재돌파 시점을 대기하세요.",
+                f"2단계 상승 추세가 이어지며 {n_hold}개 전략이 보유 상태입니다. 새로 사려면 주가가 잠시 눌리거나 고점을 다시 뚫을 때를 기다리세요.",
             )
     elif cur_stage == 1:
         verdict = (
-            "바닥 다지기 · 관망 (Stage 1)",
+            "바닥 다지기 · 관망 (1단계)",
             "info",
-            "하락 이후 매집·횡보 구간(1단계)입니다. 150일 이동평균선 돌파 및 추세 전환 확인 후 접근하는 것이 안전합니다.",
+            "하락을 멈추고 바닥을 다지는 1단계 구간입니다. 150일 평균선 위로 확실히 올라선 뒤 접근하는 것이 안전합니다.",
         )
     elif cur_stage == 3:
         verdict = (
-            "고점권 경계 · 신규 진입 자제 (Stage 3)",
+            "고점권 주의 · 신규 매수 자제 (3단계)",
             "warning",
-            "상승 탄력이 둔화된 3단계(분산 가능 구간)입니다. 신규 매수는 보수적으로 보고 지지선 이탈 여부를 점검하세요.",
+            "상승 탄력이 줄어든 3단계(고점권)입니다. 새로 사기보다는 지지선이 지켜지는지 지켜보는 구간입니다.",
         )
     else:
         verdict = (
-            "중립 · 관망 (시그널 대기)",
+            "관망 (뚜렷한 신호 대기)",
             "info",
-            "현재 뚜렷한 진입·청산 시그널이 없습니다. 하단 정량 모델별 진입 기준가 도달 여부를 추적하세요.",
+            "현재 확실한 매수·매도 신호가 없습니다. 아래 전략별 매수 기준가에 도달할 때까지 기다려 보세요.",
         )
 
     levels = support_resistance(df)
@@ -676,7 +676,7 @@ def evaluate_daily_signals(
         s_fit = "🟡 분할 대응"
     else:
         s_fit = "⚠️ 주의"
-    plan_short = _make_plan("short", "단기 트레이딩", "1 ~ 5일", s_fit, s_buy, s_buy_note, s_tgt, s_tgt_note, s_stp, s_stp_note)
+    plan_short = _make_plan("short", "단기 매매", "1 ~ 5일", s_fit, s_buy, s_buy_note, s_tgt, s_tgt_note, s_stp, s_stp_note)
 
     # 2) 🌊 스윙 (1~4주)
     if buy_keys & swing_keys:
@@ -728,7 +728,7 @@ def evaluate_daily_signals(
         l_fit = "🟡 분할 보유"
     else:
         l_fit = "⚠️ 2단계 전환 대기"
-    plan_long = _make_plan("long", "중장기 추세 보유", "수주 ~ 수개월", l_fit, l_buy, l_buy_note, l_tgt, l_tgt_note, l_stp, l_stp_note)
+    plan_long = _make_plan("long", "중장기 보유", "수주 ~ 수개월", l_fit, l_buy, l_buy_note, l_tgt, l_tgt_note, l_stp, l_stp_note)
 
     plans = [plan_short, plan_swing, plan_long]
     rec_plan = plan_long if horizon_short == "중장기" else (plan_swing if "스윙" in horizon_short else plan_short)
