@@ -11,11 +11,12 @@ from plotly.subplots import make_subplots
 
 from core.cycles import STAGE_INFO
 from core.data import (KR_STOCKS, KR_THEMES, US_STOCKS, US_THEMES,
-                       display_name, fetch_ohlcv, is_korean, market_snapshot,
-                       resolve_ticker, theme_of)
+                       display_name, fetch_ohlcv, is_korean,
+                       market_session_status, market_snapshot, resolve_ticker,
+                       theme_of)
 from core.indicators import add_indicators
-from core.macro import analyze_macro
-from core.scanner import scan_market
+from core.macro import analyze_macro, fetch_market_news
+from core.scanner import fetch_base_histories, scan_with_realtime
 from core.signals import evaluate_daily_signals
 
 st.set_page_config(
@@ -54,6 +55,10 @@ PERIOD_OPTIONS = {
 }
 
 
+def now_kst_str() -> str:
+    return dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).strftime("%H:%M:%S")
+
+
 # ============================ 데이터 캐시 ============================
 @st.cache_data(ttl=3600, show_spinner=False)
 def c_resolve(q: str):
@@ -65,27 +70,38 @@ def c_name(tk: str):
     return display_name(tk)
 
 
-@st.cache_data(ttl=60, show_spinner=False)
+@st.cache_data(ttl=20, show_spinner=False)
 def c_load(tk: str, period: str):
     fetch_p = "2y" if period == "1y" else period
-    return fetch_ohlcv(tk, interval="1d", period=fetch_p)
+    return fetch_ohlcv(tk, interval="1d", period=fetch_p, live_kr=True)
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=60, show_spinner=False)
 def c_market():
     return market_snapshot()
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=30, show_spinner=False)
 def c_macro():
-    return analyze_macro()
+    return analyze_macro(include_news=False)
 
 
 @st.cache_data(ttl=600, show_spinner=False)
+def c_macro_news():
+    return fetch_market_news(limit=6)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def c_base_histories(scope: str, extra_tuple: tuple[str, ...]):
+    return fetch_base_histories(scope=scope, extra_queries=list(extra_tuple))
+
+
+@st.cache_data(ttl=30, show_spinner=False)
 def c_scan(scope: str, extra_tuple: tuple[str, ...], macro_score_key: int):
     macro = c_macro()
-    res, themes = scan_market(scope=scope, extra_queries=list(extra_tuple), macro=macro)
-    return res, themes, dt.datetime.now().strftime("%H:%M:%S")
+    base = c_base_histories(scope, extra_tuple)
+    res, themes = scan_with_realtime(base, macro=macro)
+    return res, themes, now_kst_str()
 
 
 # ============================ 포맷 / 차트 ============================
@@ -281,10 +297,8 @@ with st.sidebar:
         period_label = st.radio("차트 기간", list(PERIOD_OPTIONS.keys()), index=1, horizontal=True)
         period = PERIOD_OPTIONS[period_label]
         show_bg = st.toggle("차트에 사이클 배경 표시", value=True)
-        auto = st.toggle("⏱ 자동 새로고침 (1분마다)", value=False)
     elif page == "🌐 시장 상황 · 거시 전망":
-        st.caption("국내·미국 주요 지수, VIX, 금리, 환율, 원자재와 주요 경제 지표 일정을 종합해 시장 전반의 흐름을 짧고 쉽게 정리합니다.")
-        auto = False
+        st.caption("국내·미국 주요 지수(코스피·코스닥 네이버 실시간), VIX, 금리, 환율, 원자재와 주요 경제 지표 일정을 종합해 시장 전반의 흐름을 짧고 쉽게 정리합니다.")
     else:
         scope = st.radio("분석 시장", ["전체", "국내", "해외"], horizontal=True, key="scan_scope")
         if page == "⭐ 오늘의 매수 추천":
@@ -301,13 +315,12 @@ with st.sidebar:
             placeholder="예: SOXL, 005380, TQQQ",
             help="쉼표로 구분하면 자동 스캔 대상에 함께 포함됩니다.",
         )
-        auto = False
 
     st.divider()
     st.caption(
         f"• 스캔 풀: 국내 {len(KR_STOCKS)}개({len(KR_THEMES)}테마) + 해외 {len(US_STOCKS)}개({len(US_THEMES)}테마)\n"
-        "• 전략: 10대 트레이더 + 거시 경제 반영\n"
-        "• 데이터: Yahoo Finance (일봉 기준)\n\n"
+        "• 국내 시세: 네이버 금융 실시간 (지연 없음)\n"
+        "• 해외·거시: Yahoo Finance (30초 갱신)\n\n"
         "⚠️ 본 도구는 참고용이며 투자 판단과 책임은 본인에게 있습니다."
     )
 
@@ -323,11 +336,21 @@ for col, p in zip(nav_cols, PAGES):
         width="stretch",
     )
 
+# 실시간 시황 상태 바 + 30초 자동 갱신 토글 (모든 페이지 공통)
+bar_l, bar_m, bar_r = st.columns([2.6, 1.4, 1.0])
+bar_l.caption(f"{market_session_status()} · 기준시각 {now_kst_str()} KST")
+live_auto = bar_m.toggle("⚡ 실시간 자동 갱신 (30초)", value=False, key="live_auto")
+if bar_r.button("🔄 즉시 갱신", key="global_refresh", width="stretch"):
+    c_macro.clear()
+    c_scan.clear()
+    c_load.clear()
+    st.rerun()
+
 
 def _run_cached_scan(macro: dict):
     extra_list = tuple(x.strip() for x in st.session_state.get("extra_txt", "").split(",") if x.strip())
     sc = st.session_state.get("scan_scope", "전체")
-    with st.spinner("국내·해외 110+ 종목과 거시·테마 사이클을 분석하는 중입니다... (약 7초 소요)"):
+    with st.spinner("실시간 시세 반영 중... (약 2~3초)"):
         return c_scan(sc, extra_list, int(macro["score"]))
 
 
@@ -522,8 +545,9 @@ def render_macro():
 
     with col_r:
         st.markdown("### 📰 실시간 글로벌 시장 · 거시 헤드라인")
-        if m["news"]:
-            for n in m["news"]:
+        news_items = c_macro_news()
+        if news_items:
+            for n in news_items:
                 with st.container(border=True):
                     if n["url"]:
                         st.markdown(f"**{n['tag']}** · [{n['title']}]({n['url']})")
@@ -688,7 +712,8 @@ def render_stock_detail():
 
     h1, h2 = st.columns([3, 1.2])
     h1.subheader(f"{name}  ({ticker})  ·  🏷️ {th_name}")
-    h1.caption(f"일봉 기준 · 마지막 거래일: {d.index[-1].strftime('%Y-%m-%d')} · 갱신: {dt.datetime.now().strftime('%H:%M:%S')}")
+    src_lbl = "네이버 실시간 반영" if kr else "Yahoo Finance 최신"
+    h1.caption(f"일봉 기준 ({src_lbl}) · 마지막 봉: {d.index[-1].strftime('%Y-%m-%d')} · 갱신: {now_kst_str()} KST")
     h2.metric("현재가", fmt_price(last["Close"], ticker), f"{chg:+.2f}%")
 
     v_title, v_level, v_desc = sig["verdict"]
@@ -831,11 +856,20 @@ def render_stock_detail():
         )
 
 
-if page == "⭐ 오늘의 매수 추천":
-    render_recommender()
-elif page == "🌐 시장 상황 · 거시 전망":
-    render_macro()
-elif page == "🔥 유망 테마 · 사이클":
-    render_themes()
+def _render_active_page():
+    if st.session_state["page"] != page:
+        st.rerun(scope="app")
+    if page == "⭐ 오늘의 매수 추천":
+        render_recommender()
+    elif page == "🌐 시장 상황 · 거시 전망":
+        render_macro()
+    elif page == "🔥 유망 테마 · 사이클":
+        render_themes()
+    else:
+        render_stock_detail()
+
+
+if live_auto:
+    st.fragment(_render_active_page, run_every=30)()
 else:
-    st.fragment(render_stock_detail, run_every=60 if auto else None)()
+    _render_active_page()
