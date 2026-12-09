@@ -116,12 +116,27 @@ GROWTH_THEMES = {
 }
 
 
+def _quick_metrics(trades: list) -> dict:
+    """스캔용 초고속 성과 요약 (equity curve / Sharpe 생략)."""
+    n = len(trades)
+    if n == 0:
+        return {"거래수": 0, "승률(%)": 0.0, "기대값(%)": 0.0, "총수익률(%)": 0.0}
+    rets = np.array([t.ret for t in trades], dtype=float)
+    return {
+        "거래수": n,
+        "승률(%)": float((rets > 0).mean() * 100),
+        "기대값(%)": float(rets.mean() * 100),
+        "총수익률(%)": float((np.prod(1.0 + rets) - 1.0) * 100),
+    }
+
+
 def evaluate_daily_signals(
     df: pd.DataFrame,
     kr: bool,
     fee: float = 0.0025,
     macro: dict | None = None,
     theme: str = "기타",
+    fast_scan: bool = False,
 ) -> dict:
     """일봉 DataFrame에 대해 10대 트레이더 전략 + 거시 경제 환경을 반영한 최종 매수/매도 판단 계산."""
     n = len(df)
@@ -165,7 +180,7 @@ def evaluate_daily_signals(
     for spec in SIMPLE_STRATEGIES:
         key = spec["key"]
         trades = run_strategy(key, df, cfg)
-        metrics = compute_metrics(df, trades, "1d")
+        metrics = _quick_metrics(trades) if fast_scan else compute_metrics(df, trades, "1d")
         status, note, entry_p = _position_status(df, trades, key)
         action_guide = ""
 

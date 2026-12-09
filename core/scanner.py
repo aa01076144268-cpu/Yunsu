@@ -1,28 +1,76 @@
-"""국내·해외 110+ 종목 자동 스캔, 10대 트레이더 매수 추천 및 테마별 사이클 분석 엔진."""
+"""국내·해외 114+ 종목 초고속 실시간 스캔, 10대 트레이더 매수 추천 및 테마별 사이클 분석 엔진."""
 from __future__ import annotations
 
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pandas as pd
 
 from .cycles import STAGE_INFO
-from .data import (KR_STOCKS, US_STOCKS, fetch_ohlcv, is_korean,
-                   resolve_ticker, theme_of)
-from .indicators import add_indicators
+from .data import (KR_STOCKS, US_STOCKS, apply_live_bar,
+                   fetch_naver_realtime_kr, fetch_ohlcv, fetch_ohlcv_batch,
+                   is_korean, resolve_ticker, theme_of)
+from .indicators import add_daily_indicators_fast
 from .patterns import trend_template
 from .signals import GROWTH_THEMES, evaluate_daily_signals
 
 
-def _analyze_one(name: str, ticker: str, theme: str, macro: dict | None = None) -> dict | None:
-    raw = fetch_ohlcv(ticker, interval="1d", period="2y")
-    if raw.empty or len(raw) < 160:
+def fetch_base_histories(
+    scope: str = "전체",
+    extra_queries: list[str] | None = None,
+) -> dict[str, tuple[str, str, pd.DataFrame]]:
+    """2년치 일봉 히스토리를 배치 1회 호출로 초고속 수집 (1시간 캐시 대상)."""
+    targets: list[tuple[str, str, str]] = []
+    if scope in ("전체", "국내"):
+        targets += [(nm, tk, theme_of(tk)) for nm, tk in KR_STOCKS.items()]
+    if scope in ("전체", "해외"):
+        targets += [(nm, tk, theme_of(tk)) for nm, tk in US_STOCKS.items()]
+
+    seen = {tk for _, tk, _ in targets}
+    for q in (extra_queries or []):
+        tk = resolve_ticker(q)
+        if tk and tk not in seen:
+            targets.append((q.strip(), tk, theme_of(tk)))
+            seen.add(tk)
+
+    tks = [tk for _, tk, _ in targets]
+    batch = fetch_ohlcv_batch(tks, period="2y", interval="1d")
+
+    out: dict[str, tuple[str, str, pd.DataFrame]] = {}
+    for nm, tk, th in targets:
+        df = batch.get(tk)
+        if df is None or len(df) < 160:
+            df = fetch_ohlcv(tk, interval="1d", period="2y", live_kr=False)
+        if df is not None and len(df) >= 160:
+            out[tk] = (nm, th, df)
+    return out
+
+
+def _overlay_us_2d(base_df: pd.DataFrame, latest_df: pd.DataFrame | None) -> pd.DataFrame:
+    if latest_df is None or latest_df.empty:
+        return base_df
+    row = latest_df.iloc[-1]
+    quote = {
+        "open": float(row["Open"]),
+        "high": float(row["High"]),
+        "low": float(row["Low"]),
+        "close": float(row["Close"]),
+        "volume": float(row["Volume"]),
+        "prev_close": float(latest_df["Close"].iloc[-2]) if len(latest_df) >= 2 else None,
+        "state": "OPEN",
+    }
+    return apply_live_bar(base_df, quote, tz_hours=-5)
+
+
+def _analyze_df(name: str, ticker: str, theme: str, raw: pd.DataFrame, macro: dict | None = None) -> dict | None:
+    if raw is None or len(raw) < 160:
         return None
     kr = is_korean(ticker)
-    d = add_indicators(raw, intraday=False)
+    # 스캔은 최근 275봉(1년+여유)만 계산해 2배 고속화 (200일선·52주 신고가 조건 모두 충족)
+    d = add_daily_indicators_fast(raw.tail(275))
     fee = 0.0025 if kr else 0.0010
-    sig = evaluate_daily_signals(d, kr=kr, fee=fee, macro=macro, theme=theme)
+    sig = evaluate_daily_signals(d, kr=kr, fee=fee, macro=macro, theme=theme, fast_scan=True)
 
     last, prev = d.iloc[-1], d.iloc[-2]
     close = float(last["Close"])
@@ -55,9 +103,6 @@ def _analyze_one(name: str, ticker: str, theme: str, macro: dict | None = None) 
     tnx = (macro or {}).get("by_name", {}).get("미 10년물 금리")
     high_rate = bool(tnx and tnx["last"] >= 4.75)
 
-    # 추세·스윙 + 거시 환경 반영 매수 추천:
-    # - 4단계(하락장) 및 당일 급락(-3.5% 이하) 제외
-    # - 거시 약세(m_score < -35)에서는 3단계 천장권의 단독 신호를 제외하고, 2단계 상승·다수 신호·바닥 반등 위주로 엄선
     allow_buy = stage != 4 and len(buy_cards) >= 1 and chg > -3.5
     if allow_buy and m_score < -35 and stage == 3 and len(buy_cards) < 2:
         allow_buy = False
@@ -154,7 +199,6 @@ def summarize_themes(results: list[dict]) -> list[dict]:
         n_buy = sum(1 for x in items if x["tier"] == "BUY")
         n_watch = sum(1 for x in items if x["tier"] == "WATCH")
 
-        # 테마 사이클 판정
         if s2_pct >= 45 or (s2_pct >= 30 and avg_r20 > 0):
             cycle_label = "🔥 2단계: 상승 주도 테마"
             cycle_tier = "LEADING"
@@ -185,7 +229,6 @@ def summarize_themes(results: list[dict]) -> list[dict]:
             - s4_pct * 0.45
         )
 
-        # 테마 내 대장/추천 종목 정렬 (매수추천 > 매수임박 > 2단계 > 20일수익률)
         ranked = sorted(
             items,
             key=lambda x: (
@@ -224,44 +267,43 @@ def summarize_themes(results: list[dict]) -> list[dict]:
     return summaries
 
 
-def scan_market(
-    scope: str = "전체",
-    extra_queries: list[str] | None = None,
+def scan_with_realtime(
+    base_map: dict[str, tuple[str, str, pd.DataFrame]],
     macro: dict | None = None,
-    max_workers: int = 12,
-    progress_cb=None,
 ) -> tuple[list[dict], list[dict]]:
-    """국내/해외/전체 종목을 병렬 분석해 (종목 리스트, 테마 사이클 요약 리스트) 반환."""
-    targets: list[tuple[str, str, str]] = []
-    if scope in ("전체", "국내"):
-        targets += [(nm, tk, theme_of(tk)) for nm, tk in KR_STOCKS.items()]
-    if scope in ("전체", "해외"):
-        targets += [(nm, tk, theme_of(tk)) for nm, tk in US_STOCKS.items()]
+    """캐시된 2년치 히스토리에 실시간 시세(국내 네이버 0.1초 + 해외 2일 배치)를 얹어 초고속 재분석."""
+    kr_tks = [tk for tk in base_map if is_korean(tk)]
+    us_tks = [tk for tk in base_map if not is_korean(tk)]
 
-    seen = {tk for _, tk, _ in targets}
-    for q in (extra_queries or []):
-        tk = resolve_ticker(q)
-        if tk and tk not in seen:
-            targets.append((q.strip(), tk, theme_of(tk)))
-            seen.add(tk)
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        f_kr = ex.submit(fetch_naver_realtime_kr, kr_tks) if kr_tks else None
+        f_us = ex.submit(fetch_ohlcv_batch, us_tks, "2d", "1d") if us_tks else None
+        naver_live = f_kr.result() if f_kr else {}
+        us_live = f_us.result() if f_us else {}
 
     results: list[dict] = []
-    total = len(targets)
-    done = 0
-
-    with ThreadPoolExecutor(max_workers=max_workers) as ex:
-        futs = {ex.submit(_analyze_one, nm, tk, th, macro): (nm, tk) for nm, tk, th in targets}
-        for fut in as_completed(futs):
-            done += 1
-            if progress_cb:
-                progress_cb(done, total, futs[fut][0])
-            try:
-                res = fut.result()
-                if res is not None:
-                    results.append(res)
-            except Exception:
-                continue
+    for tk, (nm, th, df_2y) in base_map.items():
+        try:
+            if is_korean(tk):
+                df = apply_live_bar(df_2y, naver_live.get(tk), tz_hours=9)
+            else:
+                df = _overlay_us_2d(df_2y, us_live.get(tk))
+            res = _analyze_df(nm, tk, th, df, macro=macro)
+            if res is not None:
+                results.append(res)
+        except Exception:
+            continue
 
     results.sort(key=lambda r: (-{"BUY": 2, "WATCH": 1, "NONE": 0}[r["tier"]], -r["score"], -r["ret20"]))
     themes = summarize_themes(results)
     return results, themes
+
+
+def scan_market(
+    scope: str = "전체",
+    extra_queries: list[str] | None = None,
+    macro: dict | None = None,
+) -> tuple[list[dict], list[dict]]:
+    """단발 호출용 헬퍼."""
+    base = fetch_base_histories(scope=scope, extra_queries=extra_queries)
+    return scan_with_realtime(base, macro=macro)

@@ -2,12 +2,12 @@
 from __future__ import annotations
 
 import datetime as dt
-from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pandas as pd
 
-from .data import _ticker, fetch_ohlcv
+from .data import (_ticker, apply_live_bar, fetch_naver_realtime_indices,
+                   fetch_ohlcv_batch)
 
 MACRO_ITEMS = [
     ("코스피", "^KS11", "index", "pt"),
@@ -57,10 +57,8 @@ ECON_EVENTS = [
 ]
 
 
-def _fetch_one(item: tuple[str, str, str, str]) -> dict | None:
-    name, tk, cat, unit = item
-    df = fetch_ohlcv(tk, interval="1d", period="6mo")
-    if df.empty or len(df) < 25:
+def _summarize_df(name: str, tk: str, cat: str, unit: str, df: pd.DataFrame) -> dict | None:
+    if df is None or df.empty or len(df) < 25:
         return None
     c = df["Close"]
     last = float(c.iloc[-1])
@@ -85,7 +83,7 @@ def _fetch_one(item: tuple[str, str, str, str]) -> dict | None:
     }
 
 
-def _fetch_market_news(limit: int = 6) -> list[dict]:
+def fetch_market_news(limit: int = 6) -> list[dict]:
     """Yahoo Finance 대표 지수에서 최신 글로벌·경제 뉴스 수집."""
     out, seen = [], set()
     for tk in ("^GSPC", "^IXIC"):
@@ -137,12 +135,23 @@ def upcoming_checkpoints(today: dt.date | None = None) -> list[str]:
     return notes
 
 
-def analyze_macro() -> dict:
-    """전체 거시 지표 수집 + 시장 날씨·향후 전망 자동 생성."""
-    with ThreadPoolExecutor(max_workers=8) as ex:
-        fetched = [r for r in ex.map(_fetch_one, MACRO_ITEMS) if r is not None]
+def analyze_macro(include_news: bool = True) -> dict:
+    """배치 조회 + 네이버 실시간 지수 반영으로 거시 지표·시장 날씨·향후 전망 초고속 생성."""
+    tks = [tk for _, tk, _, _ in MACRO_ITEMS]
+    batch = fetch_ohlcv_batch(tks, period="6mo", interval="1d")
+    naver_idx = fetch_naver_realtime_indices()
+
+    fetched = []
+    for name, tk, cat, unit in MACRO_ITEMS:
+        df = batch.get(tk)
+        if df is not None and tk in naver_idx:
+            df = apply_live_bar(df, naver_idx[tk], tz_hours=9)
+        item = _summarize_df(name, tk, cat, unit, df)
+        if item is not None:
+            fetched.append(item)
+
     by_name = {x["name"]: x for x in fetched}
-    news = _fetch_market_news(limit=6)
+    news = fetch_market_news(limit=6) if include_news else []
 
     score = 0
     bullets: list[str] = []
@@ -242,5 +251,5 @@ def analyze_macro() -> dict:
         "checkpoints": upcoming_checkpoints(),
         "news": news,
         "events": ECON_EVENTS,
-        "updated_at": dt.datetime.now().strftime("%H:%M:%S"),
+        "updated_at": dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).strftime("%H:%M:%S KST"),
     }

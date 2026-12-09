@@ -1,8 +1,11 @@
 ﻿"""데이터 수집 모듈 (yfinance 기반, 한국/미국 주식 지원)."""
 from __future__ import annotations
 
+import datetime as dt
+import json
 import re
 import threading
+import urllib.request
 
 import pandas as pd
 import yfinance as yf
@@ -296,21 +299,209 @@ def display_name(ticker: str) -> str:
         return ticker
 
 
-def fetch_ohlcv(ticker: str, interval: str = "1d", period: str = "2y") -> pd.DataFrame:
-    """OHLCV 데이터 조회. 실패 시 빈 DataFrame."""
+def fetch_naver_realtime_kr(tickers: list[str], timeout: float = 4.0) -> dict[str, dict]:
+    """네이버 금융 실시간 API로 한국 코스피/코스닥 종목의 지연 없는 실시간 시세 일괄 조회."""
+    code_to_tk = {tk.split(".")[0]: tk for tk in tickers if is_korean(tk) and re.fullmatch(r"\d{6}", tk.split(".")[0])}
+    if not code_to_tk:
+        return {}
+    codes = list(code_to_tk.keys())
+    out: dict[str, dict] = {}
+    for i in range(0, len(codes), 40):
+        chunk = ",".join(codes[i: i + 40])
+        url = f"https://polling.finance.naver.com/api/realtime?query=SERVICE_ITEM:{chunk}"
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("euc-kr", errors="ignore"))
+            for area in data.get("result", {}).get("areas", []):
+                if area.get("name") != "SERVICE_ITEM":
+                    continue
+                for d in area.get("datas", []):
+                    cd = str(d.get("cd") or "")
+                    tk = code_to_tk.get(cd)
+                    nv = d.get("nv") or 0
+                    if not tk or nv <= 0:
+                        continue
+                    ov = d.get("ov") or nv
+                    hv = d.get("hv") or max(ov, nv)
+                    lv = d.get("lv") or min(ov, nv)
+                    aq = d.get("aq") or 0
+                    pcv = d.get("pcv") or 0
+                    out[tk] = {
+                        "open": float(ov),
+                        "high": float(max(hv, ov, nv)),
+                        "low": float(min(lv, ov, nv)),
+                        "close": float(nv),
+                        "volume": float(aq),
+                        "prev_close": float(pcv) if pcv else None,
+                        "state": str(d.get("ms") or ""),
+                    }
+        except Exception:
+            continue
+    return out
+
+
+def fetch_naver_realtime_indices(timeout: float = 4.0) -> dict[str, dict]:
+    """네이버 금융 실시간 API로 코스피(^KS11)·코스닥(^KQ11) 실시간 지수 조회."""
+    url = "https://polling.finance.naver.com/api/realtime?query=SERVICE_INDEX:KOSPI,KOSDAQ"
+    out: dict[str, dict] = {}
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("euc-kr", errors="ignore"))
+        m = {"KOSPI": "^KS11", "KOSDAQ": "^KQ11"}
+        for area in data.get("result", {}).get("areas", []):
+            for d in area.get("datas", []):
+                tk = m.get(str(d.get("cd") or ""))
+                nv = d.get("nv") or 0
+                if not tk or nv <= 0:
+                    continue
+                close = float(nv) / 100.0
+                ov = float(d.get("ov") or nv) / 100.0
+                hv = float(d.get("hv") or nv) / 100.0
+                lv = float(d.get("lv") or nv) / 100.0
+                cr = d.get("cr")
+                prev_close = None
+                if cr is not None:
+                    try:
+                        # 지수 cr은 부호 포함
+                        prev_close = close / (1.0 + float(cr) / 100.0)
+                    except Exception:
+                        pass
+                out[tk] = {
+                    "open": ov,
+                    "high": max(hv, ov, close),
+                    "low": min(lv, ov, close),
+                    "close": close,
+                    "volume": float(d.get("aq") or 0),
+                    "prev_close": prev_close,
+                    "state": str(d.get("ms") or ""),
+                }
+    except Exception:
+        pass
+    return out
+
+
+def apply_live_bar(df: pd.DataFrame, quote: dict | None, tz_hours: int = 9) -> pd.DataFrame:
+    """과거 일봉 DataFrame에 최신 실시간 캔들(오늘 봉)을 정확히 덮어쓰거나 추가."""
+    if df is None or df.empty or not quote or quote.get("close", 0) <= 0:
+        return df
+    out = df.copy()
+    last_close = float(out["Close"].iloc[-1])
+    prev_close = float(out["Close"].iloc[-2]) if len(out) >= 2 else None
+    pcv = quote.get("prev_close")
+
+    now_local = dt.datetime.now(dt.timezone(dt.timedelta(hours=tz_hours)))
+    today_date = now_local.date()
+    last_date = out.index[-1].date()
+
+    # 새 거래일 여부 판단: pcv가 어제(=마지막 봉) 종가와 일치하고 날짜가 더 새롭다면 새 행 추가
+    is_new_day = False
+    if last_date < today_date:
+        if pcv and last_close > 0 and abs(pcv - last_close) / last_close < 0.015:
+            is_new_day = True
+        elif quote.get("state") == "OPEN" and (not prev_close or not pcv or abs(pcv - prev_close) / prev_close > 0.015):
+            is_new_day = True
+
+    vals = [quote["open"], quote["high"], quote["low"], quote["close"], quote["volume"]]
+    if is_new_day:
+        ts = pd.Timestamp(today_date)
+        if out.index.tz is not None:
+            ts = ts.tz_localize(out.index.tz)
+        out.loc[ts, ["Open", "High", "Low", "Close", "Volume"]] = vals
+    else:
+        # 같은 거래일이면 마지막 행 갱신 (거래량이 0이면 기존 거래량 유지)
+        if vals[4] <= 0:
+            vals[4] = float(out["Volume"].iloc[-1])
+        out.iloc[-1, out.columns.get_indexer(["Open", "High", "Low", "Close", "Volume"])] = vals
+    return out
+
+
+def _clean_ohlcv(df: pd.DataFrame) -> pd.DataFrame:
+    if df is None or df.empty:
+        return pd.DataFrame()
+    cols = [c for c in ("Open", "High", "Low", "Close", "Volume") if c in df.columns]
+    if len(cols) < 4:
+        return pd.DataFrame()
+    d = df[cols].copy()
+    if "Volume" not in d:
+        d["Volume"] = 0.0
+    d = d.dropna(subset=["Open", "High", "Low", "Close"])
+    d = d[(d["High"] > 0) & (d["Close"] > 0)]
+    d["Volume"] = d["Volume"].fillna(0)
+    return d[~d.index.duplicated(keep="last")].sort_index()
+
+
+def fetch_ohlcv_batch(tickers: list[str], period: str = "2y", interval: str = "1d") -> dict[str, pd.DataFrame]:
+    """여러 종목 OHLCV를 yfinance 배치 호출로 한 번에 빠르게 조회."""
+    uniq = list(dict.fromkeys(tickers))
+    if not uniq:
+        return {}
+    sess = _get_session()
+    try:
+        raw = yf.download(
+            uniq,
+            period=period,
+            interval=interval,
+            group_by="ticker",
+            auto_adjust=True,
+            prepost=False,
+            progress=False,
+            threads=True,
+            session=sess,
+        )
+    except Exception:
+        return {}
+    if raw is None or raw.empty:
+        return {}
+    out: dict[str, pd.DataFrame] = {}
+    if len(uniq) == 1:
+        sub = raw[uniq[0]] if isinstance(raw.columns, pd.MultiIndex) and uniq[0] in raw.columns.get_level_values(0) else raw
+        cleaned = _clean_ohlcv(sub)
+        if not cleaned.empty:
+            out[uniq[0]] = cleaned
+        return out
+    if isinstance(raw.columns, pd.MultiIndex):
+        lv0 = set(raw.columns.get_level_values(0))
+        for tk in uniq:
+            if tk in lv0:
+                cleaned = _clean_ohlcv(raw[tk])
+                if not cleaned.empty:
+                    out[tk] = cleaned
+    return out
+
+
+def market_session_status() -> str:
+    """현재 한국/미국 장 개장 여부 안내 배지."""
+    now_kst = dt.datetime.now(dt.timezone(dt.timedelta(hours=9)))
+    wd = now_kst.weekday()  # 0=월 .. 6=일
+    hm = now_kst.hour * 60 + now_kst.minute
+    tags = []
+    if wd < 5 and 9 * 60 <= hm <= 15 * 60 + 30:
+        tags.append("🟢 국내장 장중(네이버 실시간)")
+    # 미국 정규장: KST 22:30~05:00(서머타임) / 23:30~06:00(표준시)
+    if (wd < 5 and hm >= 22 * 60 + 30) or (1 <= wd <= 5 and hm <= 6 * 60):
+        tags.append("🟢 미국장 장중(실시간)")
+    if not tags:
+        return "🌙 정규장 마감 (최신 확정 시세)"
+    return " · ".join(tags)
+
+
+def fetch_ohlcv(ticker: str, interval: str = "1d", period: str = "2y", live_kr: bool = True) -> pd.DataFrame:
+    """OHLCV 데이터 조회. 한국 일봉은 네이버 실시간 시세를 자동 반영."""
     try:
         df = _ticker(ticker).history(
             period=period, interval=interval, auto_adjust=True, prepost=False
         )
     except Exception:
         return pd.DataFrame()
-    if df is None or df.empty:
-        return pd.DataFrame()
-    df = df[["Open", "High", "Low", "Close", "Volume"]].copy()
-    df = df.dropna(subset=["Open", "High", "Low", "Close"])
-    df = df[(df["High"] > 0) & (df["Close"] > 0)]
-    df["Volume"] = df["Volume"].fillna(0)
-    df = df[~df.index.duplicated(keep="last")].sort_index()
+    df = _clean_ohlcv(df)
+    if df.empty:
+        return df
+    if live_kr and interval == "1d" and is_korean(ticker):
+        q = fetch_naver_realtime_kr([ticker]).get(ticker)
+        if q:
+            df = apply_live_bar(df, q, tz_hours=9)
     return df
 
 

@@ -103,3 +103,18 @@ def add_indicators(df: pd.DataFrame, intraday: bool = False) -> pd.DataFrame:
     if intraday:
         d["VWAP"] = vwap(d)
     return d
+
+
+def add_daily_indicators_fast(df: pd.DataFrame) -> pd.DataFrame:
+    """일봉 스캔 전용 초경량 지표 계산 (10대 트레이더 전략 필수 지표만 계산)."""
+    d = df.copy()
+    c = d["Close"]
+    for n in (5, 20, 50, 60, 150, 200):
+        d[f"SMA{n}"] = sma(c, n)
+    d["EMA10"] = ema(c, 10)
+    d["EMA20"] = ema(c, 20)
+    d["RSI2"] = rsi(c, 2)
+    d["BB_MID"], d["BB_UP"], d["BB_LOW"], _, _ = bollinger(c)
+    d["ATR14"] = atr(d, 14)
+    d["VOL_MA20"] = sma(d["Volume"], 20)
+    return d
