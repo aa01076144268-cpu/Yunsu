@@ -39,7 +39,15 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-UP, DOWN = "#e53935", "#1e88e5"  # 한국식: 상승 빨강, 하락 파랑
+UP, DOWN = "#f04452", "#3182f6"  # 토스증권 스타일: 상승 레드, 하락 블루
+
+CHART_RANGES = {
+    "1개월": 22,
+    "3개월": 65,
+    "6개월": 130,
+    "1년": 252,
+    "2년": 520,
+}
 
 STATUS_BADGE = {
     "BUY_NOW": "🟢 매수 신호",
@@ -131,13 +139,24 @@ def build_simple_chart(
     res: dict | None,
     show_bg: bool = True,
     plan_overlay: dict | None = None,
+    chart_style: str = "line",
+    allow_zoom: bool = False,
 ):
+    """토스증권 스타일 모바일 친화적 차트 (기본 줌 잠금, 우측 Y축, 최고/최저가 표시)."""
     n = len(view)
     x = np.arange(n)
-    labels = [t.strftime("%Y-%m-%d") for t in view.index]
+    labels = [t.strftime("%Y.%m.%d") for t in view.index]
+    kr = is_korean(tk)
+    p_fmt = ",.0f" if kr else ",.2f"
+    prefix = "" if kr else "$"
+    suffix = "원" if kr else ""
+
+    is_up_period = float(view["Close"].iloc[-1]) >= float(view["Close"].iloc[0])
+    main_color = UP if is_up_period else DOWN
+    fill_color = "rgba(240,68,82,0.10)" if is_up_period else "rgba(49,130,246,0.10)"
 
     fig = make_subplots(
-        rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.03, row_heights=[0.78, 0.22]
+        rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.04, row_heights=[0.80, 0.20]
     )
 
     if show_bg:
@@ -149,56 +168,106 @@ def build_simple_chart(
                 line_width=0, layer="below", row=1, col=1,
             )
 
-    fig.add_trace(
-        go.Candlestick(
-            x=x, open=view["Open"], high=view["High"], low=view["Low"], close=view["Close"],
-            name="일봉", increasing_line_color=UP, decreasing_line_color=DOWN,
-            increasing_fillcolor=UP, decreasing_fillcolor=DOWN,
-        ),
-        row=1, col=1,
-    )
+    if chart_style == "line":
+        # 토스 스타일 깔끔한 영역 채움 라인차트
+        fig.add_trace(
+            go.Scatter(
+                x=x,
+                y=view["Close"],
+                mode="lines",
+                name="종가",
+                line=dict(color=main_color, width=2.4),
+                fill="tozeroy",
+                fillcolor=fill_color,
+                hovertemplate=f"종가: {prefix}%{{y:{p_fmt}}}{suffix}<extra></extra>",
+            ),
+            row=1, col=1,
+        )
+        # 기간 최고가 / 최저가 포인트 & 라벨 (토스 스타일)
+        hi_i = int(np.argmax(view["High"].to_numpy()))
+        lo_i = int(np.argmin(view["Low"].to_numpy()))
+        hi_v = float(view["Close"].iloc[hi_i])
+        lo_v = float(view["Close"].iloc[lo_i])
+        fig.add_trace(
+            go.Scatter(
+                x=[hi_i, lo_i],
+                y=[hi_v, lo_v],
+                mode="markers+text",
+                showlegend=False,
+                marker=dict(size=7, color=[UP, DOWN], line=dict(width=1.5, color="white")),
+                text=[f"최고 {fmt_price(hi_v, tk)}", f"최저 {fmt_price(lo_v, tk)}"],
+                textposition=["top center", "bottom center"],
+                textfont=dict(size=11, color="#4e5968"),
+                hoverinfo="skip",
+            ),
+            row=1, col=1,
+        )
+        # 60일·150일 핵심 추세선만 은은하게
+        for col, name, color in (("SMA20", "20일선", "#ff9800"), ("SMA150", "150일선", "#8b95a1")):
+            if col in view and view[col].notna().any():
+                fig.add_trace(
+                    go.Scatter(
+                        x=x, y=view[col], name=name, line=dict(color=color, width=1.1, dash="dot"),
+                        hovertemplate=f"{name}: {prefix}%{{y:{p_fmt}}}{suffix}<extra></extra>",
+                    ),
+                    row=1, col=1,
+                )
+    else:
+        fig.add_trace(
+            go.Candlestick(
+                x=x, open=view["Open"], high=view["High"], low=view["Low"], close=view["Close"],
+                name="일봉", increasing_line_color=UP, decreasing_line_color=DOWN,
+                increasing_fillcolor=UP, decreasing_fillcolor=DOWN,
+            ),
+            row=1, col=1,
+        )
+        for col, name, color, width in (
+            ("SMA20", "20일선", "#ffb300", 1.3),
+            ("SMA60", "60일선", "#00b894", 1.3),
+            ("SMA150", "150일선", "#6d4c41", 1.7),
+        ):
+            if col in view and view[col].notna().any():
+                fig.add_trace(
+                    go.Scatter(
+                        x=x, y=view[col], name=name, line=dict(color=color, width=width),
+                        hovertemplate=f"{name}: {prefix}%{{y:{p_fmt}}}{suffix}<extra></extra>",
+                    ),
+                    row=1, col=1,
+                )
 
-    for col, name, color, width in (
-        ("SMA20", "20일선 (단기)", "#ffb300", 1.4),
-        ("SMA60", "60일선 (중기)", "#43a047", 1.5),
-        ("SMA150", "150일선 (장기 사이클)", "#6d4c41", 2.0),
-    ):
-        if col in view and view[col].notna().any():
-            fig.add_trace(
-                go.Scatter(
-                    x=x, y=view[col], name=name, line=dict(color=color, width=width),
-                    hovertemplate=f"{name}: %{{y:,.0f}}<extra></extra>" if is_korean(tk) else f"{name}: $%{{y:,.2f}}<extra></extra>",
-                ),
-                row=1, col=1,
-            )
+    # 현재가 수평 기준선 (토스 스타일)
+    last_close = float(view["Close"].iloc[-1])
+    fig.add_hline(
+        y=last_close, line_dash="dot", line_color="rgba(139,149,161,0.55)", line_width=1, row=1, col=1
+    )
 
     if plan_overlay:
         fig.add_hline(
-            y=plan_overlay["buy_price"], line_dash="solid", line_color="rgba(30,136,229,0.9)", line_width=1.5,
-            row=1, col=1, annotation_text=f"🟢 매수 타점 {fmt_price(plan_overlay['buy_price'], tk)}",
-            annotation_position="bottom right", annotation_font_size=11,
-        )
-        fig.add_hline(
-            y=plan_overlay["target_price"], line_dash="dash", line_color="rgba(0,180,90,0.95)", line_width=1.6,
-            row=1, col=1, annotation_text=f"💰 목표 매도가 {fmt_price(plan_overlay['target_price'], tk)} ({plan_overlay['target_pct']:+.1f}%)",
-            annotation_position="top right", annotation_font_size=11,
-        )
-        fig.add_hline(
-            y=plan_overlay["stop_price"], line_dash="dot", line_color="rgba(229,57,53,0.95)", line_width=1.6,
-            row=1, col=1, annotation_text=f"🛡️ 손절가 {fmt_price(plan_overlay['stop_price'], tk)} ({plan_overlay['stop_pct']:.1f}%)",
+            y=plan_overlay["buy_price"], line_dash="solid", line_color="rgba(49,130,246,0.9)", line_width=1.4,
+            row=1, col=1, annotation_text=f"🟢 매수 {fmt_price(plan_overlay['buy_price'], tk)}",
             annotation_position="bottom left", annotation_font_size=11,
+        )
+        fig.add_hline(
+            y=plan_overlay["target_price"], line_dash="dash", line_color="rgba(0,180,90,0.95)", line_width=1.5,
+            row=1, col=1, annotation_text=f"💰 목표 {fmt_price(plan_overlay['target_price'], tk)} ({plan_overlay['target_pct']:+.1f}%)",
+            annotation_position="top left", annotation_font_size=11,
+        )
+        fig.add_hline(
+            y=plan_overlay["stop_price"], line_dash="dot", line_color="rgba(240,68,82,0.95)", line_width=1.5,
+            row=1, col=1, annotation_text=f"🛡️ 손절 {fmt_price(plan_overlay['stop_price'], tk)} ({plan_overlay['stop_pct']:.1f}%)",
+            annotation_position="bottom right", annotation_font_size=11,
         )
     else:
         if sup:
             fig.add_hline(
-                y=sup["price"], line_dash="dash", line_color="rgba(0,160,80,0.85)", line_width=1.2,
-                row=1, col=1, annotation_text=f"지지선 {fmt_price(sup['price'], tk)}",
+                y=sup["price"], line_dash="dash", line_color="rgba(0,160,80,0.8)", line_width=1.1,
+                row=1, col=1, annotation_text=f"지지 {fmt_price(sup['price'], tk)}",
                 annotation_position="bottom left", annotation_font_size=11,
             )
         if res:
             fig.add_hline(
-                y=res["price"], line_dash="dash", line_color="rgba(220,60,60,0.85)", line_width=1.2,
-                row=1, col=1, annotation_text=f"저항선 {fmt_price(res['price'], tk)}",
+                y=res["price"], line_dash="dash", line_color="rgba(240,68,82,0.8)", line_width=1.1,
+                row=1, col=1, annotation_text=f"저항 {fmt_price(res['price'], tk)}",
                 annotation_position="top left", annotation_font_size=11,
             )
 
@@ -208,19 +277,21 @@ def build_simple_chart(
         if t.entry_idx >= offset:
             xi = t.entry_idx - offset
             buys_x.append(xi)
-            buys_y.append(float(view["Low"].iloc[xi]) * 0.975)
+            y_ref = float(view["Close"].iloc[xi]) if chart_style == "line" else float(view["Low"].iloc[xi]) * 0.978
+            buys_y.append(y_ref)
             buys_txt.append(f"매수 {fmt_price(t.entry_price, tk)} ({labels[xi]})")
         if t.exit_idx >= offset and t.reason != "보유중(평가)":
             xi = t.exit_idx - offset
             sells_x.append(xi)
-            sells_y.append(float(view["High"].iloc[xi]) * 1.025)
+            y_ref = float(view["Close"].iloc[xi]) if chart_style == "line" else float(view["High"].iloc[xi]) * 1.022
+            sells_y.append(y_ref)
             sells_txt.append(f"매도 {fmt_price(t.exit_price, tk)} ({t.ret * 100:+.1f}%, {t.reason})")
 
     if buys_x:
         fig.add_trace(
             go.Scatter(
-                x=buys_x, y=buys_y, mode="markers", name="매수 타이밍",
-                marker=dict(symbol="triangle-up", size=13, color="#00c853", line=dict(width=1.2, color="white")),
+                x=buys_x, y=buys_y, mode="markers", name="매수",
+                marker=dict(symbol="triangle-up", size=12, color="#00c853", line=dict(width=1.2, color="white")),
                 text=buys_txt, hovertemplate="%{text}<extra></extra>",
             ),
             row=1, col=1,
@@ -228,17 +299,22 @@ def build_simple_chart(
     if sells_x:
         fig.add_trace(
             go.Scatter(
-                x=sells_x, y=sells_y, mode="markers", name="매도 타이밍",
-                marker=dict(symbol="triangle-down", size=13, color="#212121", line=dict(width=1.2, color="white")),
+                x=sells_x, y=sells_y, mode="markers", name="매도",
+                marker=dict(symbol="triangle-down", size=12, color="#191f28", line=dict(width=1.2, color="white")),
                 text=sells_txt, hovertemplate="%{text}<extra></extra>",
             ),
             row=1, col=1,
         )
 
-    vcols = np.where(view["Close"] >= view["Open"], UP, DOWN)
-    fig.add_trace(go.Bar(x=x, y=view["Volume"], marker_color=vcols, name="거래량", opacity=0.65), row=2, col=1)
-    fig.update_yaxes(title_text="거래량", row=2, col=1)
+    # 거래량 (은은하고 깔끔하게)
+    vcols = np.where(view["Close"] >= view["Open"], "rgba(240,68,82,0.38)", "rgba(49,130,246,0.38)")
+    fig.add_trace(
+        go.Bar(x=x, y=view["Volume"], marker_color=vcols, name="거래량", showlegend=False,
+               hovertemplate="거래량: %{y:,.0f}<extra></extra>"),
+        row=2, col=1,
+    )
 
+    # 날짜 호버 표시용
     fig.add_trace(
         go.Scatter(
             x=x, y=view["Close"], mode="lines", line=dict(width=0), showlegend=False,
@@ -247,14 +323,37 @@ def build_simple_chart(
         row=1, col=1,
     )
 
-    k = min(9, n)
+    # Y축 범위 자동 여백 (라인 차트가 0부터 눌리지 않도록!)
+    y_min = float(view["Low"].min())
+    y_max = float(view["High"].max())
+    if plan_overlay:
+        y_min = min(y_min, plan_overlay["stop_price"])
+        y_max = max(y_max, plan_overlay["target_price"])
+    pad = (y_max - y_min) * 0.10 or y_max * 0.05
+
+    k = min(6, n)
     tickvals = np.linspace(0, n - 1, k).astype(int) if n > 1 else [0]
-    fig.update_xaxes(tickvals=tickvals, ticktext=[labels[i] for i in tickvals], showgrid=False)
+    fixed = not allow_zoom
+    fig.update_xaxes(
+        tickvals=tickvals, ticktext=[labels[i] for i in tickvals],
+        showgrid=False, fixedrange=fixed, tickfont=dict(size=11, color="#8b95a1"),
+    )
+    fig.update_yaxes(
+        side="right", range=[y_min - pad, y_max + pad], fixedrange=fixed,
+        gridcolor="rgba(0,0,0,0.05)", tickfont=dict(size=11, color="#6b7684"), row=1, col=1,
+    )
+    fig.update_yaxes(side="right", showticklabels=False, showgrid=False, fixedrange=fixed, row=2, col=1)
     fig.update_layout(
-        height=560, xaxis_rangeslider_visible=False, hovermode="x unified",
-        margin=dict(l=10, r=10, t=35, b=10),
-        legend=dict(orientation="h", y=1.06, x=0, font_size=12),
-        bargap=0.15,
+        height=440,
+        plot_bgcolor="white",
+        paper_bgcolor="white",
+        dragmode="pan" if allow_zoom else False,
+        xaxis_rangeslider_visible=False,
+        hovermode="x unified",
+        hoverlabel=dict(bgcolor="rgba(255,255,255,0.96)", bordercolor="#e5e8eb", font=dict(size=12, color="#191f28")),
+        margin=dict(l=6, r=6, t=24, b=8),
+        legend=dict(orientation="h", y=1.08, x=0, font_size=11),
+        bargap=0.2,
     )
     return fig
 
@@ -639,13 +738,16 @@ def render_themes():
             textposition="outside",
         )
     )
+    fig.update_xaxes(fixedrange=True)
+    fig.update_yaxes(fixedrange=True)
     fig.update_layout(
         height=max(360, len(themes) * 28),
         title="테마별 최근 20일 평균 수익률 (%)",
         xaxis_title="20일 평균 수익률 (%)",
+        dragmode=False,
         margin=dict(l=10, r=40, t=40, b=10),
     )
-    st.plotly_chart(fig, key="theme_bar")
+    st.plotly_chart(fig, key="theme_bar", config={"displayModeBar": False, "scrollZoom": False})
 
     tbl = pd.DataFrame(
         [
@@ -816,6 +918,8 @@ def render_stock_detail():
                 "트레이더 / 전략": f"{card['trader']} · {card['title']}",
                 "유형": card["style"],
                 "현재 신호": STATUS_BADGE[card["status"]],
+                "🟢 매수 타점": card["buy_target"],
+                "🔴 매도·손절 타점": card["sell_target"],
                 "언제 사고 팔까? (기준 가격)": card["action_guide"],
                 "과거 승률": f"{m['승률(%)']:.0f}% ({m['거래수']}회)" if m["거래수"] else "-",
                 "평균 수익/회": f"{m['기대값(%)']:+.2f}%" if m["거래수"] else "-",
@@ -824,7 +928,8 @@ def render_stock_detail():
         )
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
 
-    st.markdown("### 📊 일봉 사이클 & 매매 타점 차트")
+    # ---------------- 토스 스타일 모바일 친화 차트 ----------------
+    st.markdown("### 📊 차트 & 매매 타점 (토스 스타일)")
 
     def _default_idx():
         for i, c in enumerate(sig["cards"]):
@@ -832,27 +937,49 @@ def render_stock_detail():
                 return i
         return max(range(len(sig["cards"])), key=lambda i: sig["cards"][i]["metrics"]["총수익률(%)"])
 
+    # 1줄: 토스 스타일 기간 선택 + 차트 스타일(라인/캔들) + 줌 잠금 해제
+    r_c1, r_c2, r_c3 = st.columns([2.2, 1.3, 1.0])
+    range_lbl = r_c1.radio("차트 기간", list(CHART_RANGES.keys()), index=2, horizontal=True, label_visibility="collapsed", key="toss_range")
+    style_lbl = r_c2.radio("차트 스타일", ["📈 라인 (토스)", "🕯️ 캔들"], index=0, horizontal=True, label_visibility="collapsed", key="toss_style")
+    allow_zoom = r_c3.toggle("🔍 확대/이동", value=False, key="toss_zoom", help="모바일 스크롤 중 실수 줌을 막기 위해 기본 잠금 상태입니다.")
+
     keys = [c["key"] for c in sig["cards"]]
     label_map = {c["key"]: f"{c['trader']} — {c['title']} ({STATUS_BADGE[c['status']]})" for c in sig["cards"]}
-    ch_l, ch_r = st.columns([1.5, 1.3])
+    ch_l, ch_r = st.columns([1.4, 1.4])
     sel_key = ch_l.selectbox(
-        "차트에 매수(▲)·매도(▼) 화살표를 표시할 트레이더 전략",
+        "차트에 매수(▲)·매도(▼) 화살표 표시할 트레이더",
         keys,
         index=_default_idx(),
         format_func=lambda k: label_map[k],
     )
     plan_opts = ["지지/저항선만", "⚡ 단기 타점선", "🌊 스윙 타점선", "🌳 중장기 타점선"]
     rec_key_idx = {"short": 1, "swing": 2, "long": 3}.get(sig["rec_plan"]["key"], 2)
-    plan_pick = ch_r.radio("차트에 매수·목표·손절선 표시", plan_opts, index=rec_key_idx, horizontal=True)
+    plan_pick = ch_r.radio("차트 타점선 표시", plan_opts, index=rec_key_idx, horizontal=True)
     plan_overlay = None if plan_pick == "지지/저항선만" else sig["plans"][plan_opts.index(plan_pick) - 1]
 
     sel_card = next(c for c in sig["cards"] if c["key"] == sel_key)
-    st.caption(f"💡 **{sel_card['summary']}**  |  배경색: ⬜ 1단계 바닥 · 🟩 2단계 상승 · 🟧 3단계 천장 · 🟥 4단계 하락")
 
-    max_bars = 252 if period == "1y" else len(d)
+    want_bars = CHART_RANGES[range_lbl]
+    max_bars = min(want_bars, len(d))
     view = d.tail(max_bars)
     offset = len(d) - len(view)
     stage_slice = sig["stage_df"]["stage"].iloc[offset:]
+
+    # 토스 스타일 기간 등락 한 줄 요약
+    p_start = float(view["Close"].iloc[0])
+    p_end = float(view["Close"].iloc[-1])
+    p_diff = p_end - p_start
+    p_ret = (p_end / p_start - 1) * 100
+    diff_str = f"{p_diff:+,.0f}원" if kr else f"{p_diff:+,.2f}$"
+    ret_color = UP if p_ret >= 0 else DOWN
+    st.markdown(
+        f"<div style='font-size:0.95rem; margin-bottom:0.2rem;'>"
+        f"<b>{range_lbl} 수익률</b> "
+        f"<span style='color:{ret_color}; font-weight:700;'>{p_ret:+.1f}% ({diff_str})</span>"
+        f" · <span style='color:#6b7684; font-size:0.85rem;'>손가락으로 눌러 날짜별 가격 확인 (실수 줌 방지 잠금 {'해제' if allow_zoom else '적용 중'})</span>"
+        f"</div>",
+        unsafe_allow_html=True,
+    )
 
     fig = build_simple_chart(
         view=view,
@@ -864,8 +991,16 @@ def render_stock_detail():
         res=res,
         show_bg=show_bg,
         plan_overlay=plan_overlay,
+        chart_style="line" if "라인" in style_lbl else "candle",
+        allow_zoom=allow_zoom,
     )
-    st.plotly_chart(fig, key="simple_chart")
+    chart_cfg = (
+        {"displayModeBar": True, "scrollZoom": True, "responsive": True}
+        if allow_zoom
+        else {"displayModeBar": False, "scrollZoom": False, "doubleClick": False, "responsive": True}
+    )
+    st.plotly_chart(fig, key="simple_chart", config=chart_cfg)
+    st.caption(f"💡 **{sel_card['summary']}**  |  배경색: ⬜ 1단계 바닥 · 🟩 2단계 상승 · 🟧 3단계 천장 · 🟥 4단계 하락")
 
     col_a, col_b = st.columns(2)
     with col_a:
