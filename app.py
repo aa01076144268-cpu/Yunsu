@@ -29,10 +29,10 @@ st.set_page_config(
 st.markdown(
     """
     <style>
-    .block-container { padding-top: 1.2rem; padding-bottom: 2rem; }
+    .block-container { padding-top: 3.8rem !important; padding-bottom: 2.5rem; }
     @media (max-width: 768px) {
-        .block-container { padding-left: 0.7rem; padding-right: 0.7rem; padding-top: 0.8rem; }
-        div[data-testid="stMetricValue"] { font-size: 1.25rem; }
+        .block-container { padding-left: 0.75rem; padding-right: 0.75rem; padding-top: 4.2rem !important; }
+        div[data-testid="stMetricValue"] { font-size: 1.2rem; }
     }
     </style>
     """,
@@ -73,7 +73,7 @@ def c_name(tk: str):
 @st.cache_data(ttl=20, show_spinner=False)
 def c_load(tk: str, period: str):
     fetch_p = "2y" if period == "1y" else period
-    return fetch_ohlcv(tk, interval="1d", period=fetch_p, live_kr=True)
+    return fetch_ohlcv(tk, interval="1d", period=fetch_p, live_kr=True, live_us=True)
 
 
 @st.cache_data(ttl=60, show_spinner=False)
@@ -130,6 +130,7 @@ def build_simple_chart(
     sup: dict | None,
     res: dict | None,
     show_bg: bool = True,
+    plan_overlay: dict | None = None,
 ):
     n = len(view)
     x = np.arange(n)
@@ -171,18 +172,35 @@ def build_simple_chart(
                 row=1, col=1,
             )
 
-    if sup:
+    if plan_overlay:
         fig.add_hline(
-            y=sup["price"], line_dash="dash", line_color="rgba(0,160,80,0.85)", line_width=1.2,
-            row=1, col=1, annotation_text=f"지지선 {fmt_price(sup['price'], tk)}",
+            y=plan_overlay["buy_price"], line_dash="solid", line_color="rgba(30,136,229,0.9)", line_width=1.5,
+            row=1, col=1, annotation_text=f"🟢 매수 타점 {fmt_price(plan_overlay['buy_price'], tk)}",
+            annotation_position="bottom right", annotation_font_size=11,
+        )
+        fig.add_hline(
+            y=plan_overlay["target_price"], line_dash="dash", line_color="rgba(0,180,90,0.95)", line_width=1.6,
+            row=1, col=1, annotation_text=f"💰 목표 매도가 {fmt_price(plan_overlay['target_price'], tk)} ({plan_overlay['target_pct']:+.1f}%)",
+            annotation_position="top right", annotation_font_size=11,
+        )
+        fig.add_hline(
+            y=plan_overlay["stop_price"], line_dash="dot", line_color="rgba(229,57,53,0.95)", line_width=1.6,
+            row=1, col=1, annotation_text=f"🛡️ 손절가 {fmt_price(plan_overlay['stop_price'], tk)} ({plan_overlay['stop_pct']:.1f}%)",
             annotation_position="bottom left", annotation_font_size=11,
         )
-    if res:
-        fig.add_hline(
-            y=res["price"], line_dash="dash", line_color="rgba(220,60,60,0.85)", line_width=1.2,
-            row=1, col=1, annotation_text=f"저항선 {fmt_price(res['price'], tk)}",
-            annotation_position="top left", annotation_font_size=11,
-        )
+    else:
+        if sup:
+            fig.add_hline(
+                y=sup["price"], line_dash="dash", line_color="rgba(0,160,80,0.85)", line_width=1.2,
+                row=1, col=1, annotation_text=f"지지선 {fmt_price(sup['price'], tk)}",
+                annotation_position="bottom left", annotation_font_size=11,
+            )
+        if res:
+            fig.add_hline(
+                y=res["price"], line_dash="dash", line_color="rgba(220,60,60,0.85)", line_width=1.2,
+                row=1, col=1, annotation_text=f"저항선 {fmt_price(res['price'], tk)}",
+                annotation_position="top left", annotation_font_size=11,
+            )
 
     buys_x, buys_y, buys_txt = [], [], []
     sells_x, sells_y, sells_txt = [], [], []
@@ -319,8 +337,8 @@ with st.sidebar:
     st.divider()
     st.caption(
         f"• 스캔 풀: 국내 {len(KR_STOCKS)}개({len(KR_THEMES)}테마) + 해외 {len(US_STOCKS)}개({len(US_THEMES)}테마)\n"
-        "• 국내 시세: 네이버 금융 실시간 (지연 없음)\n"
-        "• 해외·거시: Yahoo Finance (30초 갱신)\n\n"
+        "• 국내 시세: 네이버 금융 실시간\n"
+        "• 미국 시세: 1분봉 실시간 (프리·정규·애프터 포함)\n\n"
         "⚠️ 본 도구는 참고용이며 투자 판단과 책임은 본인에게 있습니다."
     )
 
@@ -360,7 +378,8 @@ def _render_stock_cards(items: list[dict], prefix: str):
         for col, r in zip(cols, items[i: i + 3]):
             with col.container(border=True):
                 top_l, top_r = st.columns([2, 1.3])
-                top_l.markdown(f"**{r['market']} {r['name']}**  \n`{r['ticker']}` · {r['theme']}")
+                sess_badge = f" · `{r['session_tag']}`" if r.get("session_tag") else ""
+                top_l.markdown(f"**{r['market']} {r['name']}**  \n`{r['ticker']}` · {r['theme']}{sess_badge}")
                 top_r.metric("현재가", fmt_price(r["price"], r["ticker"]), f"{r['chg']:+.1f}%", label_visibility="collapsed")
 
                 stg_icon = "🟩" if r["stage"] == 2 else ("⬜" if r["stage"] == 1 else "🟧")
@@ -372,8 +391,15 @@ def _render_stock_cards(items: list[dict], prefix: str):
                     st.markdown(f"{stg_icon} **{r['stage_label']}**  |  20일 **{r['ret20']:+.1f}%**")
                     st.markdown(f"⏱ **{r['horizon_tag']}**")
                     st.caption(f"👀 {r['reason']}")
-                win_txt = f"과거 승률 {r['avg_win']:.0f}%" if pd.notna(r["avg_win"]) else "표본 적음"
-                st.caption(f"🧭 {r['outlook']} · {win_txt}")
+                rp = r.get("rec_plan")
+                if rp:
+                    st.markdown(
+                        f"🟢 매수 **{fmt_price(rp['buy_price'], r['ticker'])}** · "
+                        f"💰 목표 **{fmt_price(rp['target_price'], r['ticker'])}** ({rp['target_pct']:+.1f}%) · "
+                        f"🛡️ 손절 **{fmt_price(rp['stop_price'], r['ticker'])}** ({rp['stop_pct']:.1f}%)"
+                    )
+                else:
+                    st.caption(f"🧭 {r['outlook']}")
                 st.button(
                     f"📊 {r['name']} 상세 차트 보기",
                     key=f"{prefix}_{r['ticker']}",
@@ -698,21 +724,34 @@ def render_stock_detail():
     chg = (last["Close"] / prev["Close"] - 1) * 100
 
     # 모바일에서도 사이드바 열지 않고 바로 종목 변경 가능
+    def _sync_mobile_pick():
+        st.session_state["pick"] = st.session_state["mobile_pick"]
+
+    def _sync_mobile_q():
+        val = st.session_state.get("mobile_q", "").strip()
+        if val:
+            st.session_state["custom_query"] = val
+
     with st.expander("🔎 다른 종목 빠르게 검색 · 변경"):
         q_c1, q_c2 = st.columns([2, 1])
-        quick_pick = q_c1.selectbox("종목 목록에서 고르기", QUICK_OPTS, index=QUICK_OPTS.index(st.session_state["pick"]), key="mobile_pick")
-        if quick_pick != st.session_state["pick"]:
-            st.session_state["pick"] = quick_pick
-            st.rerun()
-        if quick_pick == "직접 입력":
-            m_q = q_c2.text_input("코드/티커 입력", value=st.session_state["custom_query"], key="mobile_q")
-            if m_q and m_q != st.session_state["custom_query"]:
-                st.session_state["custom_query"] = m_q
-                st.rerun()
+        q_c1.selectbox(
+            "종목 목록에서 고르기",
+            QUICK_OPTS,
+            index=QUICK_OPTS.index(st.session_state["pick"]),
+            key="mobile_pick",
+            on_change=_sync_mobile_pick,
+        )
+        if st.session_state["pick"] == "직접 입력":
+            q_c2.text_input(
+                "코드/티커 입력",
+                value=st.session_state["custom_query"],
+                key="mobile_q",
+                on_change=_sync_mobile_q,
+            )
 
     h1, h2 = st.columns([3, 1.2])
     h1.subheader(f"{name}  ({ticker})  ·  🏷️ {th_name}")
-    src_lbl = "네이버 실시간 반영" if kr else "Yahoo Finance 최신"
+    src_lbl = "네이버 실시간 반영" if kr else "미국 1분봉 실시간(프리·정규·애프터)"
     h1.caption(f"일봉 기준 ({src_lbl}) · 마지막 봉: {d.index[-1].strftime('%Y-%m-%d')} · 갱신: {now_kst_str()} KST")
     h2.metric("현재가", fmt_price(last["Close"], ticker), f"{chg:+.2f}%")
 
@@ -723,10 +762,26 @@ def render_stock_detail():
     # 매수 관점 (단기 vs 스윙 vs 중장기) & 거시 반영 전망 박스
     hz = sig["horizon"]
     with st.container(border=True):
-        st.markdown(f"#### ⏱ 매수 · 보유 관점: {hz['tag']}")
+        st.markdown(f"#### ⏱ 추천 매수 · 보유 관점: {hz['tag']}")
         st.markdown(hz["reason"])
         st.caption(f"🌐 **거시 경제 반영**: {sig['macro_summary']}")
-        st.caption(f"🧭 **대략적 가격 전망**: {hz['outlook']}")
+
+    # 각 매수 관점별 매수 · 매도 타점 3카드 (단기 / 스윙 / 중장기)
+    st.markdown("### 🎯 매수 관점별 매수 · 매도 타점 가이드")
+    p_cols = st.columns(3)
+    for col, pl in zip(p_cols, sig["plans"]):
+        with col.container(border=True):
+            st.markdown(f"#### {pl['title']}  `{pl['period']}`")
+            st.markdown(f"**{pl['fit']}**")
+            st.markdown(
+                f"- 🟢 **매수 타점**: **{fmt_price(pl['buy_price'], ticker)}** ({pl['buy_dist_pct']:+.1f}%)  \n"
+                f"  *{pl['buy_note']}*\n"
+                f"- 💰 **목표 매도가**: **{fmt_price(pl['target_price'], ticker)}** (**{pl['target_pct']:+.1f}%**)  \n"
+                f"  *{pl['target_note']}*\n"
+                f"- 🛡️ **손절가**: **{fmt_price(pl['stop_price'], ticker)}** (**{pl['stop_pct']:.1f}%**)  \n"
+                f"  *{pl['stop_note']}*"
+            )
+            st.caption(f"⚖️ 예상 손익비: **{pl['rr']:.1f} : 1**")
 
     c1, c2, c3, c4 = st.columns(4)
     stg = sig["stage"]
@@ -779,12 +834,18 @@ def render_stock_detail():
 
     keys = [c["key"] for c in sig["cards"]]
     label_map = {c["key"]: f"{c['trader']} — {c['title']} ({STATUS_BADGE[c['status']]})" for c in sig["cards"]}
-    sel_key = st.selectbox(
-        "차트에 매수(▲)·매도(▼) 화살표를 표시할 트레이더 전략을 고르세요",
+    ch_l, ch_r = st.columns([1.5, 1.3])
+    sel_key = ch_l.selectbox(
+        "차트에 매수(▲)·매도(▼) 화살표를 표시할 트레이더 전략",
         keys,
         index=_default_idx(),
         format_func=lambda k: label_map[k],
     )
+    plan_opts = ["지지/저항선만", "⚡ 단기 타점선", "🌊 스윙 타점선", "🌳 중장기 타점선"]
+    rec_key_idx = {"short": 1, "swing": 2, "long": 3}.get(sig["rec_plan"]["key"], 2)
+    plan_pick = ch_r.radio("차트에 매수·목표·손절선 표시", plan_opts, index=rec_key_idx, horizontal=True)
+    plan_overlay = None if plan_pick == "지지/저항선만" else sig["plans"][plan_opts.index(plan_pick) - 1]
+
     sel_card = next(c for c in sig["cards"] if c["key"] == sel_key)
     st.caption(f"💡 **{sel_card['summary']}**  |  배경색: ⬜ 1단계 바닥 · 🟩 2단계 상승 · 🟧 3단계 천장 · 🟥 4단계 하락")
 
@@ -802,6 +863,7 @@ def render_stock_detail():
         sup=sup,
         res=res,
         show_bg=show_bg,
+        plan_overlay=plan_overlay,
     )
     st.plotly_chart(fig, key="simple_chart")
 
