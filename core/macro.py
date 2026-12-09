@@ -157,17 +157,14 @@ def fetch_fred_releases() -> list[dict]:
         url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={sid}&cosd={start_date}"
         try:
             sess = _get_session()
-            if sess is not None:
-                resp = sess.get(url, timeout=6)
-                if resp.status_code != 200:
-                    return None
-                text = resp.text
-            else:
-                import urllib.request
+            if sess is None:
+                from curl_cffi import requests as creq
 
-                req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-                with urllib.request.urlopen(req, timeout=6) as r:
-                    text = r.read().decode("utf-8", errors="ignore")
+                sess = creq.Session(impersonate="chrome")
+            resp = sess.get(url, timeout=8)
+            if resp.status_code != 200:
+                return None
+            text = resp.text
             df = pd.read_csv(io.StringIO(text))
             df.columns = ["date", "val"]
             df["val"] = pd.to_numeric(df["val"], errors="coerce")
