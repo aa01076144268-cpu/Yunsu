@@ -183,6 +183,9 @@ def evaluate_daily_signals(
         metrics = _quick_metrics(trades) if fast_scan else compute_metrics(df, trades, "1d")
         status, note, entry_p = _position_status(df, trades, key)
         action_guide = ""
+        buy_target_str = "-"
+        sell_target_str = "-"
+        ref_buy_p = entry_p if entry_p else close
 
         if key == "weinstein":
             prev_stage = int(st_df["stage"].iloc[-2]) if n >= 2 else cur_stage
@@ -193,6 +196,8 @@ def evaluate_daily_signals(
                 status = "SELL_NOW"
                 note = "150일선 이탈 → 매도 신호"
 
+            buy_target_str = f"진입 {_fmt_p(entry_p, kr)}" if (status == "HOLD" and entry_p) else (f"{_fmt_p(close, kr)} (신호)" if status == "BUY_NOW" else f"{_fmt_p(ma150, kr)} 돌파")
+            sell_target_str = f"{_fmt_p(ma150, kr)} 이탈"
             if status in ("BUY_NOW", "HOLD"):
                 action_guide = f"150일선({_fmt_p(ma150, kr)}) 아래로 내려가면 매도"
             elif cur_stage == 2:
@@ -210,8 +215,12 @@ def evaluate_daily_signals(
                 status = "SELL_NOW"
                 note = f"20일선({_fmt_p(sma20, kr)}) 이탈 → 매도"
 
+            b_ref = entry_p if (status == "HOLD" and entry_p) else (close if status == "BUY_NOW" else hh50)
+            stop8 = b_ref * 0.92
+            sell_lv = max(sma20, stop8) if (pd.notna(sma20) and sma20 < b_ref) else stop8
+            buy_target_str = f"진입 {_fmt_p(entry_p, kr)}" if (status == "HOLD" and entry_p) else (f"{_fmt_p(close, kr)} (신호)" if status == "BUY_NOW" else f"{_fmt_p(hh50, kr)} 돌파")
+            sell_target_str = f"{_fmt_p(sell_lv, kr)} 이탈"
             if status in ("BUY_NOW", "HOLD"):
-                stop8 = (entry_p * 0.92) if entry_p else (close * 0.92)
                 action_guide = f"20일선({_fmt_p(sma20, kr)}) 이탈 또는 손절가({_fmt_p(stop8, kr)}) 시 매도"
             else:
                 dist = (hh50 / close - 1) * 100
@@ -227,9 +236,12 @@ def evaluate_daily_signals(
                 status = "SELL_NOW"
                 note = f"10일 저점({_fmt_p(ll10_prev, kr)}) 이탈!"
 
+            b_ref = entry_p if (status == "HOLD" and entry_p) else (close if status == "BUY_NOW" else hh20)
+            stop_atr = (b_ref - 2 * atr14) if pd.notna(atr14) else b_ref * 0.93
+            stop_line = max(ll10, stop_atr)
+            buy_target_str = f"진입 {_fmt_p(entry_p, kr)}" if (status == "HOLD" and entry_p) else (f"{_fmt_p(close, kr)} (신호)" if status == "BUY_NOW" else f"{_fmt_p(hh20, kr)} 돌파")
+            sell_target_str = f"{_fmt_p(stop_line, kr)} 이탈"
             if status in ("BUY_NOW", "HOLD"):
-                stop_atr = (entry_p - 2 * atr14) if (entry_p and pd.notna(atr14)) else (close - 2 * atr14)
-                stop_line = max(ll10, stop_atr) if pd.notna(stop_atr) else ll10
                 action_guide = f"10일 저점({_fmt_p(ll10, kr)}) 또는 손절가({_fmt_p(stop_line, kr)}) 이탈 시 매도"
             else:
                 dist = (hh20 / close - 1) * 100
@@ -247,8 +259,13 @@ def evaluate_daily_signals(
                 status = "SELL_NOW"
                 note = f"50일선({_fmt_p(sma50, kr)}) 이탈 → 매도"
 
+            buy_lv = max(hh20, sma50) if pd.notna(sma50) else hh20
+            b_ref = entry_p if (status == "HOLD" and entry_p) else (close if status == "BUY_NOW" else buy_lv)
+            stop7 = b_ref * 0.93
+            sell_lv = max(sma50, stop7) if (pd.notna(sma50) and sma50 < b_ref) else stop7
+            buy_target_str = f"진입 {_fmt_p(entry_p, kr)}" if (status == "HOLD" and entry_p) else (f"{_fmt_p(close, kr)} (신호)" if status == "BUY_NOW" else f"{_fmt_p(buy_lv, kr)} 돌파")
+            sell_target_str = f"{_fmt_p(sell_lv, kr)} (-7%/50선)"
             if status in ("BUY_NOW", "HOLD"):
-                stop7 = (entry_p * 0.93) if entry_p else (close * 0.93)
                 action_guide = f"50일선({_fmt_p(sma50, kr)}) 이탈 또는 -7% 손절({_fmt_p(stop7, kr)})"
             elif near_hi and above50:
                 action_guide = f"신고가 근접! {_fmt_p(hh20, kr)} 대량거래(1.5배) 돌파 시 매수"
@@ -266,8 +283,13 @@ def evaluate_daily_signals(
                 status = "SELL_NOW"
                 note = f"50일선({_fmt_p(sma50, kr)}) 이탈 → 매도"
 
+            buy_lv = max(hh20, sma50) if pd.notna(sma50) else hh20
+            b_ref = entry_p if (status == "HOLD" and entry_p) else (close if status == "BUY_NOW" else buy_lv)
+            stop8 = b_ref * 0.92
+            sell_lv = max(sma50, stop8) if (pd.notna(sma50) and sma50 < b_ref) else stop8
+            buy_target_str = f"진입 {_fmt_p(entry_p, kr)}" if (status == "HOLD" and entry_p) else (f"{_fmt_p(close, kr)} (신호)" if status == "BUY_NOW" else f"{_fmt_p(buy_lv, kr)} 돌파")
+            sell_target_str = f"{_fmt_p(sell_lv, kr)} (-8%/50선)"
             if status in ("BUY_NOW", "HOLD"):
-                stop8 = (entry_p * 0.92) if entry_p else (close * 0.92)
                 action_guide = f"50일선({_fmt_p(sma50, kr)}) 이탈 또는 손절가({_fmt_p(stop8, kr)}) 시 매도"
             elif tt["ok"]:
                 action_guide = f"추세 조건 7/7 충족! {_fmt_p(hh20, kr)} 거래량 돌파 시 매수"
@@ -286,6 +308,8 @@ def evaluate_daily_signals(
                 status = "SELL_NOW"
                 note = f"10EMA({_fmt_p(ema10, kr)}) 이탈 → 매도"
 
+            buy_target_str = f"진입 {_fmt_p(entry_p, kr)}" if (status == "HOLD" and entry_p) else (f"{_fmt_p(close, kr)} (신호)" if status == "BUY_NOW" else f"{_fmt_p(hh5, kr)} 돌파")
+            sell_target_str = f"{_fmt_p(ema10, kr)} 이탈"
             if status in ("BUY_NOW", "HOLD"):
                 action_guide = f"10EMA({_fmt_p(ema10, kr)}) 종가 이탈 시 매도"
             elif gain60 >= 30 and ema_ok:
@@ -305,6 +329,8 @@ def evaluate_daily_signals(
                 status = "SELL_NOW"
                 note = f"박스 하단({_fmt_p(ll15_prev, kr)}) 이탈 → 매도"
 
+            buy_target_str = f"진입 {_fmt_p(entry_p, kr)}" if (status == "HOLD" and entry_p) else (f"{_fmt_p(close, kr)} (신호)" if status == "BUY_NOW" else f"{_fmt_p(hh15, kr)} 상단")
+            sell_target_str = f"{_fmt_p(ll15, kr)} 하단"
             if status in ("BUY_NOW", "HOLD"):
                 action_guide = f"15일 박스 하단({_fmt_p(ll15, kr)}) 이탈 시 매도"
             else:
@@ -323,6 +349,13 @@ def evaluate_daily_signals(
                 status = "SELL_NOW"
                 note = f"5일선({_fmt_p(sma5, kr)}) 회복 → 차익 실현"
 
+            pull_est = float(df["Low"].tail(5).min())
+            buy_target_str = (
+                f"진입 {_fmt_p(entry_p, kr)}"
+                if (status == "HOLD" and entry_p)
+                else (f"{_fmt_p(close, kr)} (신호)" if status == "BUY_NOW" else (f"{_fmt_p(pull_est, kr)} 부근" if above200 else f"200선({_fmt_p(sma200, kr)}) 위 대기"))
+            )
+            sell_target_str = f"익절 {_fmt_p(sma5, kr)}"
             if status in ("BUY_NOW", "HOLD"):
                 action_guide = f"5일선({_fmt_p(sma5, kr)}) 위로 올라오면 매도"
             elif not above200:
@@ -338,8 +371,11 @@ def evaluate_daily_signals(
                 status = "SELL_NOW"
                 note = f"볼린저 중심선({_fmt_p(bb_mid, kr)}) 회복 → 매도"
 
+            b_ref = entry_p if (status == "HOLD" and entry_p) else (close if status == "BUY_NOW" else (bb_low if pd.notna(bb_low) else close))
+            stop8 = b_ref * 0.92
+            buy_target_str = f"진입 {_fmt_p(entry_p, kr)}" if (status == "HOLD" and entry_p) else (f"{_fmt_p(close, kr)} (신호)" if status == "BUY_NOW" else f"{_fmt_p(bb_low, kr)} 이하")
+            sell_target_str = f"익절 {_fmt_p(bb_mid, kr)} / 손절 {_fmt_p(stop8, kr)}"
             if status in ("BUY_NOW", "HOLD"):
-                stop8 = (entry_p * 0.92) if entry_p else (close * 0.92)
                 action_guide = f"중심선({_fmt_p(bb_mid, kr)}) 도달 시 익절 / 손절 {_fmt_p(stop8, kr)}"
             else:
                 action_guide = f"하단 밴드 {_fmt_p(bb_low, kr)} 아래로 과매도 시 반등 매수"
@@ -351,18 +387,25 @@ def evaluate_daily_signals(
             ma5_ok = pd.notna(prev_ma5) and float(last["Open"]) >= prev_ma5
             hit_today = ma5_ok and float(last["High"]) >= today_target and close >= today_target
             next_rng = float(last["High"] - last["Low"])
+            est_next_buy = close + 0.5 * next_rng
             if hit_today:
                 status = "BUY_NOW"
                 note = f"오늘 기준가({_fmt_p(today_target, kr)}) 돌파 유지 → 내일 시가 매도"
                 action_guide = "내일 장 시작 시가(시초가)에 매도"
+                buy_target_str = f"{_fmt_p(today_target, kr)} (돌파)"
+                sell_target_str = "익일 시초가 매도"
             elif not ma5_ok:
                 status = "WAIT"
                 note = f"시가가 5일선({_fmt_p(prev_ma5, kr)}) 아래라 진입 안 함"
                 action_guide = f"5일선({_fmt_p(sma5, kr)}) 위에서 시가 + {_fmt_p(0.5 * next_rng, kr)} 돌파 시 매수"
+                buy_target_str = f"예상 {_fmt_p(est_next_buy, kr)}"
+                sell_target_str = "익일 시초가 매도"
             else:
                 status = "WAIT"
                 note = f"오늘 기준가 {_fmt_p(today_target, kr)} 미달"
                 action_guide = f"다음 거래일: 시가 + {_fmt_p(0.5 * next_rng, kr)} 돌파 시 매수"
+                buy_target_str = f"예상 {_fmt_p(est_next_buy, kr)}"
+                sell_target_str = "익일 시초가 매도"
 
         cards.append(
             {
@@ -370,6 +413,8 @@ def evaluate_daily_signals(
                 "status": status,
                 "note": note,
                 "action_guide": action_guide,
+                "buy_target": buy_target_str,
+                "sell_target": sell_target_str,
                 "trades": trades,
                 "metrics": metrics,
             }
