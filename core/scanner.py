@@ -10,7 +10,8 @@ import pandas as pd
 from .cycles import STAGE_INFO
 from .data import (KR_STOCKS, US_STOCKS, apply_live_bar,
                    fetch_naver_realtime_kr, fetch_ohlcv, fetch_ohlcv_batch,
-                   is_korean, resolve_ticker, theme_of)
+                   fetch_us_realtime_batch, is_korean, resolve_ticker,
+                   theme_of)
 from .indicators import add_daily_indicators_fast
 from .patterns import trend_template
 from .signals import GROWTH_THEMES, evaluate_daily_signals
@@ -63,7 +64,14 @@ def _overlay_us_2d(base_df: pd.DataFrame, latest_df: pd.DataFrame | None) -> pd.
     return apply_live_bar(base_df, quote, tz_hours=-5)
 
 
-def _analyze_df(name: str, ticker: str, theme: str, raw: pd.DataFrame, macro: dict | None = None) -> dict | None:
+def _analyze_df(
+    name: str,
+    ticker: str,
+    theme: str,
+    raw: pd.DataFrame,
+    macro: dict | None = None,
+    session_tag: str = "",
+) -> dict | None:
     if raw is None or len(raw) < 160:
         return None
     kr = is_korean(ticker)
@@ -169,6 +177,8 @@ def _analyze_df(name: str, ticker: str, theme: str, raw: pd.DataFrame, macro: di
         "horizon_tag": sig["horizon"]["tag"],
         "horizon_reason": sig["horizon"]["reason"],
         "outlook": sig["horizon"]["outlook"],
+        "rec_plan": sig["rec_plan"],
+        "session_tag": session_tag,
         "avg_win": avg_win,
         "avg_exp": avg_exp,
         "date": d.index[-1].strftime("%Y-%m-%d"),
@@ -271,13 +281,13 @@ def scan_with_realtime(
     base_map: dict[str, tuple[str, str, pd.DataFrame]],
     macro: dict | None = None,
 ) -> tuple[list[dict], list[dict]]:
-    """캐시된 2년치 히스토리에 실시간 시세(국내 네이버 0.1초 + 해외 2일 배치)를 얹어 초고속 재분석."""
+    """캐시된 2년치 히스토리에 실시간 시세(국내 네이버 + 미국 1분봉 프리·정규·애프터)를 얹어 초고속 재분석."""
     kr_tks = [tk for tk in base_map if is_korean(tk)]
     us_tks = [tk for tk in base_map if not is_korean(tk)]
 
     with ThreadPoolExecutor(max_workers=2) as ex:
         f_kr = ex.submit(fetch_naver_realtime_kr, kr_tks) if kr_tks else None
-        f_us = ex.submit(fetch_ohlcv_batch, us_tks, "2d", "1d") if us_tks else None
+        f_us = ex.submit(fetch_us_realtime_batch, us_tks) if us_tks else None
         naver_live = f_kr.result() if f_kr else {}
         us_live = f_us.result() if f_us else {}
 
@@ -285,10 +295,14 @@ def scan_with_realtime(
     for tk, (nm, th, df_2y) in base_map.items():
         try:
             if is_korean(tk):
-                df = apply_live_bar(df_2y, naver_live.get(tk), tz_hours=9)
+                q = naver_live.get(tk)
+                df = apply_live_bar(df_2y, q, tz_hours=9)
+                sess_tag = "실시간" if (q and q.get("state") == "OPEN") else ""
             else:
-                df = _overlay_us_2d(df_2y, us_live.get(tk))
-            res = _analyze_df(nm, tk, th, df, macro=macro)
+                q = us_live.get(tk)
+                df = apply_live_bar(df_2y, q, tz_hours=-5)
+                sess_tag = q.get("state", "") if q else ""
+            res = _analyze_df(nm, tk, th, df, macro=macro, session_tag=sess_tag)
             if res is not None:
                 results.append(res)
         except Exception:

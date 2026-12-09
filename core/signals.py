@@ -581,6 +581,113 @@ def evaluate_daily_signals(
             f"이탈 시 방어({stop_lbl}) {_fmt_p(stop_ref, kr)} ({stop_pct:.1f}%)"
         )
 
+    # ---------------- 각 매수 관점별 매수·매도 타점 3종 (단기 / 스윙 / 중장기) ----------------
+    atr_v = atr14 if pd.notna(atr14) and atr14 > 0 else close * 0.025
+    lo5 = float(df["Low"].tail(5).min())
+    hi5 = float(df["High"].tail(5).max())
+
+    def _make_plan(key, title, period_txt, fit, buy_p, buy_note, tgt_p, tgt_note, stp_p, stp_note):
+        buy_p = float(buy_p)
+        tgt_p = float(max(tgt_p, buy_p * 1.02))
+        stp_p = float(min(stp_p, buy_p * 0.985))
+        up_pct = (tgt_p / buy_p - 1) * 100
+        dn_pct = (stp_p / buy_p - 1) * 100
+        rr = abs(up_pct / dn_pct) if dn_pct != 0 else 0.0
+        return {
+            "key": key,
+            "title": title,
+            "period": period_txt,
+            "fit": fit,
+            "buy_price": buy_p,
+            "buy_dist_pct": (buy_p / close - 1) * 100,
+            "buy_note": buy_note,
+            "target_price": tgt_p,
+            "target_pct": up_pct,
+            "target_note": tgt_note,
+            "stop_price": stp_p,
+            "stop_pct": dn_pct,
+            "stop_note": stp_note,
+            "rr": rr,
+        }
+
+    # 1) ⚡ 단기 (1~5일)
+    if buy_keys & short_keys:
+        s_buy, s_buy_note = close, "현재가 부근 진입 (단기 신호)"
+    elif pd.notna(sma5) and sma5 < close:
+        s_buy, s_buy_note = sma5, "5일선 눌림 매수"
+    else:
+        s_buy, s_buy_note = max(lo5, close - 0.5 * atr_v), "단기 5일 지지선 눌림"
+    s_tgt = min(nearest_res["price"], s_buy + 2.0 * atr_v) if (nearest_res and nearest_res["price"] > s_buy * 1.025) else (s_buy + 1.5 * atr_v)
+    s_tgt_note = "단기 저항 / +1.5ATR 익절"
+    s_stp = max(s_buy - 1.0 * atr_v, lo5 * 0.99)
+    if s_stp >= s_buy * 0.99:
+        s_stp = s_buy - 1.0 * atr_v
+    s_stp_note = "5일 저점 / -1ATR 타이트 손절"
+    if cur_stage == 4 and not (buy_keys & short_keys):
+        s_fit = "⏸ 관망"
+    elif "단기" in horizon_short:
+        s_fit = "✅ 추천 관점"
+    elif cur_stage in (1, 2, 3):
+        s_fit = "🟡 분할 대응"
+    else:
+        s_fit = "⚠️ 주의"
+    plan_short = _make_plan("short", "⚡ 단기 · 짧게", "1 ~ 5일", s_fit, s_buy, s_buy_note, s_tgt, s_tgt_note, s_stp, s_stp_note)
+
+    # 2) 🌊 스윙 (1~4주)
+    if buy_keys & swing_keys:
+        w_buy, w_buy_note = close, "현재가 부근 진입 (돌파 신호)"
+    elif cur_stage == 2 and pd.notna(sma20) and sma20 <= close:
+        w_buy, w_buy_note = sma20, "20일선 눌림목 매수"
+    else:
+        w_buy, w_buy_note = hh20, "20일 신고가 돌파 매수"
+    w_tgt = nearest_res["price"] if (nearest_res and nearest_res["price"] > w_buy * 1.05) else (w_buy + 3.0 * atr_v)
+    w_tgt_note = "주요 저항선 / +3ATR 분할 익절"
+    w_stp_mult = 1.5 if (high_vix or m_score < -35) else 2.0
+    w_stp = min(ll10, w_buy - w_stp_mult * atr_v) if ll10 < w_buy * 0.97 else (w_buy - w_stp_mult * atr_v)
+    w_stp = max(w_stp, w_buy * 0.90)  # 최대 -10% 이내 방어
+    w_stp_note = f"10일 저점 / -{w_stp_mult}ATR 손절"
+    if cur_stage == 4:
+        w_fit = "⏸ 관망"
+    elif "스윙" in horizon_short:
+        w_fit = "✅ 추천 관점"
+    elif cur_stage == 2:
+        w_fit = "🟡 가능"
+    else:
+        w_fit = "⚠️ 돌파 확인 후"
+    plan_swing = _make_plan("swing", "🌊 스윙", "1 ~ 4주", w_fit, w_buy, w_buy_note, w_tgt, w_tgt_note, w_stp, w_stp_note)
+
+    # 3) 🌳 중장기 (수주~수개월)
+    if cur_stage == 2 and (bool(active_keys & long_keys) or tt["ok"]):
+        l_buy = sma50 if (pd.notna(sma50) and sma50 < close and (close / sma50 - 1) <= 0.08) else close
+        l_buy_note = "50일선 지지 분할 매수" if l_buy != close else "2단계 추세 분할 진입"
+    elif pd.notna(ma150) and close < ma150:
+        l_buy, l_buy_note = ma150, "150일선(2단계) 돌파 확인 후 매수"
+    else:
+        l_buy = sma60 if pd.notna(sma60) else close
+        l_buy_note = "60일선 지지 분할 매수"
+    l_tgt = max(hi52, l_buy + 5.0 * atr_v) if hi52 > l_buy * 1.08 else (l_buy + 5.0 * atr_v)
+    l_tgt_note = "52주 고점 돌파 · 추세 유지 시 보유"
+    if pd.notna(sma50) and sma50 < l_buy * 0.97 and sma50 > l_buy * 0.85:
+        l_stp, l_stp_note = sma50, "50일선 종가 이탈 시 정리"
+    elif pd.notna(ma150) and ma150 < l_buy * 0.97 and ma150 > l_buy * 0.82:
+        l_stp, l_stp_note = ma150, "150일선(장기 추세) 이탈 시 정리"
+    else:
+        l_stp, l_stp_note = l_buy * 0.92, "-8% 추세 훼손 손절"
+    if cur_stage == 4:
+        l_fit = "❌ 진입 금지"
+    elif horizon_short == "중장기":
+        l_fit = "✅ 추천 관점"
+    elif cur_stage == 2 and m_score < -35:
+        l_fit = "🟡 거시 안정 후 확대"
+    elif cur_stage == 2:
+        l_fit = "🟡 분할 보유"
+    else:
+        l_fit = "⚠️ 2단계 전환 대기"
+    plan_long = _make_plan("long", "🌳 중장기 보유", "수주 ~ 수개월", l_fit, l_buy, l_buy_note, l_tgt, l_tgt_note, l_stp, l_stp_note)
+
+    plans = [plan_short, plan_swing, plan_long]
+    rec_plan = plan_long if horizon_short == "중장기" else (plan_swing if "스윙" in horizon_short else plan_short)
+
     return {
         "stage": cur_stage,
         "stage_df": st_df,
@@ -598,4 +705,6 @@ def evaluate_daily_signals(
             "reason": horizon_reason,
             "outlook": outlook_line,
         },
+        "plans": plans,
+        "rec_plan": rec_plan,
     }

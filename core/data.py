@@ -382,6 +382,85 @@ def fetch_naver_realtime_indices(timeout: float = 4.0) -> dict[str, dict]:
     return out
 
 
+def fetch_us_realtime_batch(tickers: list[str]) -> dict[str, dict]:
+    """미국 주식 실시간 시세 일괄 조회 (프리마켓 · 정규장 · 애프터마켓 1분봉 최신 체결가 반영)."""
+    uniq = list(dict.fromkeys(tk for tk in tickers if not is_korean(tk)))
+    if not uniq:
+        return {}
+    sess = _get_session()
+    try:
+        raw = yf.download(
+            uniq,
+            period="1d",
+            interval="1m",
+            prepost=True,
+            group_by="ticker",
+            auto_adjust=True,
+            progress=False,
+            threads=True,
+            session=sess,
+        )
+    except Exception:
+        return {}
+    if raw is None or raw.empty:
+        return {}
+
+    def _extract(sub: pd.DataFrame) -> dict | None:
+        if sub is None or sub.empty or "Close" not in sub.columns:
+            return None
+        sub = sub.dropna(subset=["Close"])
+        sub = sub[sub["Close"] > 0]
+        if sub.empty:
+            return None
+        last_ts = sub.index[-1]
+        # 뉴욕 시간 기준 세션 판별
+        try:
+            et = last_ts.tz_convert("America/New_York") if last_ts.tzinfo else last_ts
+        except Exception:
+            et = last_ts
+        day = et.date()
+        today_sub = sub[sub.index.date == last_ts.date()]
+        hm = et.hour * 60 + et.minute
+        if hm < 9 * 60 + 30:
+            sess_lbl = "프리마켓"
+        elif hm < 16 * 60:
+            sess_lbl = "정규장"
+        else:
+            sess_lbl = "애프터마켓"
+        o = float(today_sub["Open"].iloc[0]) if pd.notna(today_sub["Open"].iloc[0]) else float(today_sub["Close"].iloc[0])
+        h = float(today_sub["High"].max())
+        l = float(today_sub["Low"].min())
+        c = float(today_sub["Close"].iloc[-1])
+        v = float(today_sub["Volume"].fillna(0).sum())
+        return {
+            "open": o,
+            "high": max(h, o, c),
+            "low": min(l, o, c),
+            "close": c,
+            "volume": v,
+            "prev_close": None,
+            "date": day,
+            "state": sess_lbl,
+            "time_et": et.strftime("%H:%M ET"),
+        }
+
+    out: dict[str, dict] = {}
+    if len(uniq) == 1:
+        sub = raw[uniq[0]] if isinstance(raw.columns, pd.MultiIndex) and uniq[0] in raw.columns.get_level_values(0) else raw
+        q = _extract(sub)
+        if q:
+            out[uniq[0]] = q
+        return out
+    if isinstance(raw.columns, pd.MultiIndex):
+        lv0 = set(raw.columns.get_level_values(0))
+        for tk in uniq:
+            if tk in lv0:
+                q = _extract(raw[tk])
+                if q:
+                    out[tk] = q
+    return out
+
+
 def apply_live_bar(df: pd.DataFrame, quote: dict | None, tz_hours: int = 9) -> pd.DataFrame:
     """과거 일봉 DataFrame에 최신 실시간 캔들(오늘 봉)을 정확히 덮어쓰거나 추가."""
     if df is None or df.empty or not quote or quote.get("close", 0) <= 0:
@@ -392,13 +471,15 @@ def apply_live_bar(df: pd.DataFrame, quote: dict | None, tz_hours: int = 9) -> p
     pcv = quote.get("prev_close")
 
     now_local = dt.datetime.now(dt.timezone(dt.timedelta(hours=tz_hours)))
-    today_date = now_local.date()
+    today_date = quote.get("date") or now_local.date()
     last_date = out.index[-1].date()
 
-    # 새 거래일 여부 판단: pcv가 어제(=마지막 봉) 종가와 일치하고 날짜가 더 새롭다면 새 행 추가
+    # 새 거래일 여부 판단
     is_new_day = False
     if last_date < today_date:
-        if pcv and last_close > 0 and abs(pcv - last_close) / last_close < 0.015:
+        if quote.get("date") is not None:
+            is_new_day = True
+        elif pcv and last_close > 0 and abs(pcv - last_close) / last_close < 0.015:
             is_new_day = True
         elif quote.get("state") == "OPEN" and (not prev_close or not pcv or abs(pcv - prev_close) / prev_close > 0.015):
             is_new_day = True
@@ -410,9 +491,15 @@ def apply_live_bar(df: pd.DataFrame, quote: dict | None, tz_hours: int = 9) -> p
             ts = ts.tz_localize(out.index.tz)
         out.loc[ts, ["Open", "High", "Low", "Close", "Volume"]] = vals
     else:
-        # 같은 거래일이면 마지막 행 갱신 (거래량이 0이면 기존 거래량 유지)
-        if vals[4] <= 0:
-            vals[4] = float(out["Volume"].iloc[-1])
+        # 같은 거래일이면 마지막 행 갱신 (기존 정규장 고가/저가/거래량 보존)
+        old_o = float(out["Open"].iloc[-1])
+        old_h = float(out["High"].iloc[-1])
+        old_l = float(out["Low"].iloc[-1])
+        old_v = float(out["Volume"].iloc[-1])
+        if quote.get("state") in ("프리마켓", "애프터마켓"):
+            vals = [old_o, max(old_h, vals[1]), min(old_l, vals[2]), vals[3], max(old_v, vals[4])]
+        elif vals[4] <= 0:
+            vals[4] = old_v
         out.iloc[-1, out.columns.get_indexer(["Open", "High", "Low", "Close", "Volume"])] = vals
     return out
 
@@ -472,23 +559,37 @@ def fetch_ohlcv_batch(tickers: list[str], period: str = "2y", interval: str = "1
 
 
 def market_session_status() -> str:
-    """현재 한국/미국 장 개장 여부 안내 배지."""
+    """현재 한국/미국 장 개장 여부(프리·정규·애프터 포함) 안내 배지."""
     now_kst = dt.datetime.now(dt.timezone(dt.timedelta(hours=9)))
-    wd = now_kst.weekday()  # 0=월 .. 6=일
-    hm = now_kst.hour * 60 + now_kst.minute
+    wd_kr = now_kst.weekday()
+    hm_kr = now_kst.hour * 60 + now_kst.minute
     tags = []
-    if wd < 5 and 9 * 60 <= hm <= 15 * 60 + 30:
+    if wd_kr < 5 and 9 * 60 <= hm_kr <= 15 * 60 + 30:
         tags.append("🟢 국내장 장중(네이버 실시간)")
-    # 미국 정규장: KST 22:30~05:00(서머타임) / 23:30~06:00(표준시)
-    if (wd < 5 and hm >= 22 * 60 + 30) or (1 <= wd <= 5 and hm <= 6 * 60):
-        tags.append("🟢 미국장 장중(실시간)")
+
+    try:
+        from zoneinfo import ZoneInfo
+
+        now_et = dt.datetime.now(ZoneInfo("America/New_York"))
+    except Exception:
+        now_et = dt.datetime.now(dt.timezone(dt.timedelta(hours=-5)))
+    wd_us = now_et.weekday()
+    hm_us = now_et.hour * 60 + now_et.minute
+    if wd_us < 5:
+        if 4 * 60 <= hm_us < 9 * 60 + 30:
+            tags.append("🟡 미국장 프리마켓(실시간 반영)")
+        elif 9 * 60 + 30 <= hm_us < 16 * 60:
+            tags.append("🟢 미국장 정규장(실시간 반영)")
+        elif 16 * 60 <= hm_us < 20 * 60:
+            tags.append("🟡 미국장 애프터마켓(실시간 반영)")
+
     if not tags:
-        return "🌙 정규장 마감 (최신 확정 시세)"
+        return "🌙 국내·미국장 마감 (최신 확정 시세)"
     return " · ".join(tags)
 
 
-def fetch_ohlcv(ticker: str, interval: str = "1d", period: str = "2y", live_kr: bool = True) -> pd.DataFrame:
-    """OHLCV 데이터 조회. 한국 일봉은 네이버 실시간 시세를 자동 반영."""
+def fetch_ohlcv(ticker: str, interval: str = "1d", period: str = "2y", live_kr: bool = True, live_us: bool = True) -> pd.DataFrame:
+    """OHLCV 데이터 조회. 한국은 네이버 실시간, 미국은 프리·정규·애프터 1분봉 최신 체결가 자동 반영."""
     try:
         df = _ticker(ticker).history(
             period=period, interval=interval, auto_adjust=True, prepost=False
@@ -498,10 +599,15 @@ def fetch_ohlcv(ticker: str, interval: str = "1d", period: str = "2y", live_kr: 
     df = _clean_ohlcv(df)
     if df.empty:
         return df
-    if live_kr and interval == "1d" and is_korean(ticker):
-        q = fetch_naver_realtime_kr([ticker]).get(ticker)
-        if q:
-            df = apply_live_bar(df, q, tz_hours=9)
+    if interval == "1d":
+        if live_kr and is_korean(ticker):
+            q = fetch_naver_realtime_kr([ticker]).get(ticker)
+            if q:
+                df = apply_live_bar(df, q, tz_hours=9)
+        elif live_us and not is_korean(ticker) and not ticker.startswith("^") and "=" not in ticker:
+            q = fetch_us_realtime_batch([ticker]).get(ticker)
+            if q:
+                df = apply_live_bar(df, q, tz_hours=-5)
     return df
 
 
