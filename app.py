@@ -14,6 +14,8 @@ from core.data import (KR_STOCKS, KR_THEMES, US_STOCKS, US_THEMES,
                        display_name, fetch_ohlcv, is_korean,
                        market_session_status, market_snapshot, resolve_ticker,
                        theme_of)
+from core.detail_analysis import analyze_wide_cycle_and_chart
+from core.fundamentals import analyze_fundamentals
 from core.indicators import add_indicators
 from core.macro import (analyze_macro, build_post_release_brief,
                         fetch_fred_releases, fetch_market_news)
@@ -170,6 +172,11 @@ def c_macro_detail():
 @st.cache_data(ttl=3600, show_spinner=False)
 def c_fred_releases():
     return fetch_fred_releases()
+
+
+@st.cache_data(ttl=43200, show_spinner=False)
+def c_fundamentals(tk: str, macro_score_key: int):
+    return analyze_fundamentals(tk, macro=c_macro())
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -1169,6 +1176,58 @@ def render_stock_detail():
         )
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
 
+    # ---------------- 넓은 범위 멀티 사이클 & 디테일 차트 분석 ----------------
+    st.markdown("### 🔄 넓은 범위 멀티 사이클 & 디테일 차트 분석")
+    raw_wk_bg = c_load_tf(ticker, "1wk", "5y")
+    d_wk_bg = add_indicators(raw_wk_bg, intraday=False) if (raw_wk_bg is not None and len(raw_wk_bg) >= 40) else None
+    det = analyze_wide_cycle_and_chart(d, d_wk_bg, kr=kr)
+
+    mc1, mc2, mc3 = st.columns(3)
+    with mc1.container(border=True):
+        st.caption("📅 큰 흐름 (주봉 · 3~5년 장기)")
+        st.markdown(f"**{det['wk_summary']}**")
+    with mc2.container(border=True):
+        st.caption("📊 중기 흐름 (일봉 · 1~2년)")
+        st.markdown(f"**{det['d_summary']}**")
+    with mc3.container(border=True):
+        st.caption("⚡ 단기 흐름 (최근 1개월)")
+        st.markdown(f"**{det['st_summary']}**")
+    st.info(det["multi_verdict"])
+
+    dt_l, dt_r = st.columns([1.15, 1.0])
+    with dt_l.container(border=True):
+        st.markdown("##### 📐 이동평균선 위치 & 이격도")
+        if det["ma_rows"]:
+            ma_df = pd.DataFrame(
+                [
+                    {
+                        "이동평균선": r["이동평균선"],
+                        "기준 가격": fmt_price(r["가격"], ticker),
+                        "현재가 거리": f"{r['현재가 거리(%)']:+.1f}%",
+                        "상태": r["위치"],
+                    }
+                    for r in det["ma_rows"]
+                ]
+            )
+            st.dataframe(ma_df, hide_index=True, width="stretch")
+        st.caption(det["ma_note"])
+
+    with dt_r.container(border=True):
+        st.markdown("##### 🔬 거래량 에너지 · 차트 패턴 진단")
+        st.markdown(f"- **거래량 에너지**: {det['vol_energy']}")
+        st.markdown(f"- **변동성 수축(VCP)**: {det['vcp_text']}")
+        tt = det["tt"]
+        if tt.get("checks"):
+            st.markdown(f"- **강세 정배열 조건**: **{tt['passed']}/7 충족** {'(주도주 형태)' if tt['ok'] else ''}")
+        wy_info = det["wy"]
+        if wy_info.get("explain"):
+            st.markdown(f"- **매집·분산 해석**: {wy_info['explain']}")
+        if det["setups"] or det["wy_events"]:
+            tags = det["setups"] + [f"📌 {e}" for e in det["wy_events"]]
+            st.markdown("- **최근 감지 신호**: " + " · ".join(tags))
+        else:
+            st.caption("최근 봉에서 특이한 단기 캔들·돌파 패턴은 없습니다.")
+
     col_a, col_b = st.columns(2)
     with col_a:
         with st.expander(f"선택 전략('{sel_card['title']} · {sel_card['trader']}') 과거 매매 기록 ({len(sel_card['trades'])}건)"):
@@ -1202,6 +1261,27 @@ def render_stock_detail():
                         delta_color="inverse" if m["name"].startswith("VIX") else "normal",
                         help=trend_txt,
                     )
+
+    # ---------------- 제일 하단: 컴팩트 기업 재무 요약 & 전망 ----------------
+    fund = c_fundamentals(ticker, int(macro["score"]))
+    if fund.get("ok"):
+        st.markdown(f"#### 💰 기업 재무 요약 · {fund['grade']}")
+        with st.container(border=True):
+            fm_cols = st.columns(4)
+            for idx, (lbl, val) in enumerate(fund["metrics"]):
+                fm_cols[idx % 4].metric(lbl, val)
+            fi_l, fi_r = st.columns(2)
+            with fi_l:
+                st.markdown("**🔎 재무제표로 알 수 있는 현재 체력**")
+                for ln in fund["insights"]:
+                    st.markdown(f"- {ln}")
+            with fi_r:
+                st.markdown("**🔭 재무 흐름으로 예상해볼 수 있는 점**")
+                for ln in fund["expectations"]:
+                    st.markdown(f"- {ln}")
+            st.caption("출처: Yahoo Finance 최신 공시 재무 요약 (참고용 · 분기 실적 발표에 따라 변동될 수 있음)")
+    elif fund.get("note"):
+        st.caption(f"💰 재무 요약: {fund['note']}")
 
     with st.expander("초보자를 위한 주가 4단계 추세 쉽게 보기"):
         st.markdown(
