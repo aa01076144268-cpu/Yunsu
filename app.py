@@ -10,8 +10,8 @@ import streamlit as st
 from plotly.subplots import make_subplots
 
 from core.cycles import STAGE_INFO
-from core.data import (KR_STOCKS, KR_THEMES, US_STOCKS, US_THEMES,
-                       display_name, fetch_ohlcv, is_korean,
+from core.data import (INVERSE_TICKERS, KR_STOCKS, KR_THEMES, US_STOCKS,
+                       US_THEMES, display_name, fetch_ohlcv, is_korean,
                        market_session_status, market_snapshot, resolve_ticker,
                        theme_of)
 from core.detail_analysis import analyze_wide_cycle_and_chart
@@ -151,7 +151,7 @@ def c_load(tk: str, period: str):
 
 @st.cache_data(ttl=25, show_spinner=False)
 def c_load_tf(tk: str, interval: str, period: str):
-    return fetch_ohlcv(tk, interval=interval, period=period, live_kr=False, live_us=False)
+    return fetch_ohlcv(tk, interval=interval, period=period, live_kr=True, live_us=True)
 
 
 @st.cache_data(ttl=60, show_spinner=False)
@@ -472,8 +472,7 @@ def build_chart(
 
 
 # ============================ 상태 초기화 ============================
-QUICK_OPTS = ["직접 입력"] + [f"KR · {k}" for k in KR_STOCKS] + [f"US · {k}" for k in US_STOCKS]
-NAME_TO_OPT = {k: f"KR · {k}" for k in KR_STOCKS} | {k: f"US · {k}" for k in US_STOCKS}
+QUICK_OPTS = ["선택하세요"] + [f"KR · {k}" for k in KR_STOCKS] + [f"US · {k}" for k in US_STOCKS]
 
 PAGES = ["오늘의 추천 종목", "시장 분위기", "유망 테마", "종목 상세 분석"]
 PAGE_SHORT = {
@@ -485,10 +484,8 @@ PAGE_SHORT = {
 
 if "page" not in st.session_state or st.session_state["page"] not in PAGES:
     st.session_state["page"] = "오늘의 추천 종목"
-if "pick" not in st.session_state or st.session_state["pick"] not in QUICK_OPTS:
-    st.session_state["pick"] = "KR · 삼성전자"
-if "custom_query" not in st.session_state:
-    st.session_state["custom_query"] = "005930"
+if "active_query" not in st.session_state:
+    st.session_state["active_query"] = ""
 if "scan_scope" not in st.session_state:
     st.session_state["scan_scope"] = "전체"
 if "extra_txt" not in st.session_state:
@@ -498,11 +495,7 @@ if "dark_mode" not in st.session_state:
 
 
 def jump_to_stock(name: str, ticker: str):
-    if name in NAME_TO_OPT:
-        st.session_state["pick"] = NAME_TO_OPT[name]
-    else:
-        st.session_state["pick"] = "직접 입력"
-        st.session_state["custom_query"] = ticker
+    st.session_state["active_query"] = ticker
     st.session_state["page"] = "종목 상세 분석"
 
 
@@ -511,6 +504,9 @@ def jump_to_macro():
 
 
 def set_page(target: str):
+    if target == "종목 상세 분석" and st.session_state.get("page") != "종목 상세 분석":
+        # 종목 분석 탭을 직접 눌렀을 때는 빈 검색창 화면으로 시작
+        st.session_state["active_query"] = ""
     st.session_state["page"] = target
 
 
@@ -522,14 +518,10 @@ with st.sidebar:
     st.divider()
 
     if page == "종목 상세 분석":
-        pick = st.selectbox("종목 선택", QUICK_OPTS, key="pick")
-        if pick == "직접 입력":
-            query = st.text_input("종목명 / 코드 / 티커", key="custom_query", help="예: 삼성전자, 005930, AAPL, NVDA")
-        else:
-            query = pick.split(" · ", 1)[1]
         period_label = st.radio("일봉 분석 기간", list(PERIOD_OPTIONS.keys()), index=1, horizontal=True)
         period = PERIOD_OPTIONS[period_label]
         show_bg = st.toggle("차트에 상승·하락 구간 색 표시", value=True)
+        st.caption("종목 검색은 메인 화면 상단 검색창과 주요 종목 목록에서 바로 이용할 수 있습니다.")
     elif page == "시장 분위기":
         st.caption("코스피·코스닥·나스닥, 금리, 공포지수(VIX), 환율, 금·유가 흐름을 쉽게 정리해 드립니다.")
     else:
@@ -551,7 +543,7 @@ with st.sidebar:
 
     st.divider()
     st.caption(
-        f"• 분석 대상: 국내 {len(KR_STOCKS)}개 · 해외 {len(US_STOCKS)}개 ({len(KR_THEMES)+len(US_THEMES)}개 테마)\n"
+        f"• 분석 대상: 국내 {len(KR_STOCKS)}개 · 해외 {len(US_STOCKS)}개 (ETF 포함)\n"
         "• 국내 시세: 네이버 금융 실시간\n"
         "• 미국 시세: 1분봉 실시간 (프리·정규·애프터)\n\n"
         "본 서비스는 투자 참고용 분석 도구이며, 모든 투자 판단과 책임은 본인에게 있습니다."
@@ -664,13 +656,18 @@ def render_recommender():
         and _match_horizon(r)
     ]
     watches = [r for r in results if r["tier"] == "WATCH" and _match_horizon(r)]
+    shorts = [r for r in results if r["tier"] == "SHORT"]
+    inv_rising = [
+        r for r in results
+        if r.get("is_inverse") and (r["stage"] == 2 or r["ret20"] >= 2.0 or r["n_buy"] >= 1)
+    ]
     hot_themes = [t for t in themes if t["cycle_tier"] in ("LEADING", "TURNING")]
 
     s1, s2, s3, s4 = st.columns(4)
     s1.metric("분석한 종목 수", f"{len(results)}종목", f"갱신 {scanned_at}", delta_color="off")
     s2.metric("오늘 매수 신호", f"{len(buys)}종목", f"국내 {sum(r['is_kr'] for r in buys)} · 해외 {sum(not r['is_kr'] for r in buys)}", delta_color="off")
     s3.metric("곧 매수 기회 (관심)", f"{len(watches)}종목")
-    s4.metric("힘 좋은 유망 테마", f"{len(hot_themes)}개", f"전체 {len(themes)}개 중", delta_color="off")
+    s4.metric("📉 숏 · 인버스 후보", f"{len(shorts)}종목", f"상승 인버스 ETF {len(inv_rising)}개", delta_color="off")
 
     if hot_themes:
         preview = "  ·  ".join(f"**{t['market']} {t['theme']}** ({t['avg_r20']:+.1f}%)" for t in hot_themes[:4])
@@ -678,7 +675,7 @@ def render_recommender():
 
     st.markdown("### 오늘 매수 신호가 뜬 종목")
     if not buys:
-        st.info("현재 조건과 시장 분위기를 통과한 매수 추천 종목이 없습니다. 무리하게 사지 않고 아래 관심 종목을 지켜보는 것이 좋습니다.")
+        st.info("현재 조건과 시장 분위기를 통과한 매수 추천 종목이 없습니다. 무리하게 사지 않고 아래 관심 종목이나 숏/인버스 참고 종목을 지켜보는 것이 좋습니다.")
     else:
         _render_stock_cards(buys, "go_buy")
 
@@ -688,6 +685,43 @@ def render_recommender():
         st.caption("현재 해당하는 관심 종목이 없습니다.")
     else:
         _render_stock_cards(watches, "go_watch")
+
+    # ---------- 📉 분명한 하락 추세 · 숏 포지션 / 인버스 ETF 참고 ----------
+    st.markdown("### 📉 하락 추세 지속 예상 · 숏 포지션 / 인버스 ETF 참고")
+    st.caption("4단계 하락 추세와 이동평균 역배열이 뚜렷하며 반등 신호가 없는 하락 종목과, 하락장에 수익이 나는 인버스 ETF를 함께 보여줍니다.")
+    if inv_rising:
+        st.markdown("**🔄 하락장 대응 · 강세 인버스 ETF (매수 진입으로 하락에 베팅)**")
+        _render_stock_cards(inv_rising[:6], "go_inv")
+    if shorts:
+        st.markdown("**📉 분명한 하락 추세 종목 (숏 포지션 참고 · 상위 6종목)**")
+        top_shorts = shorts[:6]
+        for i in range(0, len(top_shorts), 3):
+            cols = st.columns(3)
+            for col, r in zip(cols, top_shorts[i: i + 3]):
+                with col.container(border=True):
+                    top_l, top_r = st.columns([2, 1.3])
+                    sess_badge = f" · `{r['session_tag']}`" if r.get("session_tag") else ""
+                    top_l.markdown(f"**{r['market']} {r['name']}**  \n`{r['ticker']}` · {r['theme']}{sess_badge}")
+                    top_r.metric("현재가", fmt_price(r["price"], r["ticker"]), f"{r['chg']:+.1f}%", label_visibility="collapsed")
+                    st.markdown(f"🔴 **{r['stage_label']}**  |  20일 **{r['ret20']:+.1f}%**")
+                    st.caption(f"📉 {r['reason']}")
+                    sp = r.get("short_plan")
+                    if sp:
+                        st.markdown(
+                            f"숏 진입 **{fmt_price(sp['entry_price'], r['ticker'])}** · "
+                            f"목표 하락 **{fmt_price(sp['target_price'], r['ticker'])}** (+{sp['target_pct']:.1f}%) · "
+                            f"상방 손절 **{fmt_price(sp['stop_price'], r['ticker'])}** ({sp['stop_pct']:+.1f}%)"
+                        )
+                    st.button(
+                        f"{r['name']} 차트 · 상세 분석",
+                        key=f"go_short_{r['ticker']}",
+                        on_click=jump_to_stock,
+                        args=(r["name"], r["ticker"]),
+                        width="stretch",
+                    )
+        st.warning("⚠️ 숏(공매도) 및 레버리지·인버스 ETF는 급반등 시 손실 폭이 커질 수 있습니다. 반드시 상방 손절가를 정하고 짧게·소액으로만 활용하세요.")
+    elif not inv_rising:
+        st.caption("현재 뚜렷한 숏 포지션 또는 강세 인버스 ETF 후보가 없습니다.")
 
     col_x, col_y = st.columns(2)
     with col_x:
@@ -702,7 +736,7 @@ def render_recommender():
                         "등락률": f"{r['chg']:+.1f}%",
                         "20일 수익": f"{r['ret20']:+.1f}%",
                         "주가 추세": r["stage_label"],
-                        "추천 구분": {"BUY": f"매수({r['n_buy']})", "WATCH": "관심", "NONE": "관망"}[r["tier"]],
+                        "추천 구분": {"BUY": f"매수({r['n_buy']})", "WATCH": "관심", "SHORT": "📉 숏(하락)", "NONE": "관망"}[r["tier"]],
                         "추천 기간": r["horizon_short"],
                         "매수 신호 트레이더": r["buy_strats"],
                     }
@@ -931,7 +965,7 @@ def render_themes():
             "등락률": f"{x['chg']:+.1f}%",
             "20일 수익": f"{x['ret20']:+.1f}%",
             "주가 추세": x["stage_label"],
-            "추천 구분": {"BUY": f"매수({x['n_buy']})", "WATCH": "관심", "NONE": "관망"}[x["tier"]],
+            "추천 구분": {"BUY": f"매수({x['n_buy']})", "WATCH": "관심", "SHORT": "📉 숏(하락)", "NONE": "관망"}[x["tier"]],
             "매수 신호 트레이더": x["buy_strats"],
             "참고 손절가": fmt_price(x["stop_ref"], x["ticker"]),
         }
@@ -952,15 +986,90 @@ def render_themes():
 
 # ============================ 화면 4: 종목 상세 분석 ============================
 def render_stock_detail():
-    ticker = c_resolve(query)
-    if not ticker:
-        st.info("왼쪽 메뉴 또는 위 검색창에서 종목을 선택해 주세요.")
+    # ---------------- 상단 검색창 (기본 비어 있음 + 검색 버튼 + 아래 주요 종목 선택) ----------------
+    st.markdown("### 🔍 종목 검색")
+    with st.form("stock_search_form", clear_on_submit=False, border=False):
+        sc1, sc2 = st.columns([4.2, 1.0])
+        typed = sc1.text_input(
+            "종목명 / 코드 / 티커 직접 입력",
+            placeholder="종목명, 6자리 코드 또는 미국 티커 입력 (예: 삼성전자, 005380, TSLA, SOXL, SQQQ)",
+            label_visibility="collapsed",
+            key="search_box_input",
+        )
+        submitted = sc2.form_submit_button("🔍 검색", type="primary", width="stretch")
+    if submitted and typed.strip():
+        st.session_state["active_query"] = typed.strip()
+        c_load.clear()
+        c_load_tf.clear()
+
+    active_q = st.session_state.get("active_query", "").strip()
+
+    # 검색창 아래: 주요 종목 목록 (종목 미선택 시 기본 펼침, 선택 후에는 클릭해 펼치기)
+    def _pick_from_dropdown():
+        val = st.session_state.get("quick_drop", "선택하세요")
+        if val != "선택하세요":
+            nm = val.split(" · ", 1)[1]
+            tk_found = KR_STOCKS.get(nm) or US_STOCKS.get(nm) or nm
+            st.session_state["active_query"] = tk_found
+            c_load.clear()
+            c_load_tf.clear()
+
+    with st.expander("📋 주요 종목 · ETF 목록 보기 (클릭해서 바로 선택)", expanded=(not active_q)):
+        st.selectbox(
+            "전체 주요 종목에서 선택",
+            QUICK_OPTS,
+            index=0,
+            key="quick_drop",
+            on_change=_pick_from_dropdown,
+        )
+        t_kr, t_us, t_etf = st.tabs(["🇰🇷 국내 주요 종목", "🇺🇸 미국 주요 종목", "📊 지수 · 인버스 ETF"])
+        with t_kr:
+            kr_popular = [k for k in KR_STOCKS if theme_of(KR_STOCKS[k]) != "국내 지수 · 인버스 ETF"][:16]
+            cols = st.columns(4)
+            for idx, nm in enumerate(kr_popular):
+                cols[idx % 4].button(
+                    nm,
+                    key=f"qp_kr_{KR_STOCKS[nm]}",
+                    on_click=jump_to_stock,
+                    args=(nm, KR_STOCKS[nm]),
+                    width="stretch",
+                )
+        with t_us:
+            us_popular = [k for k in US_STOCKS if theme_of(US_STOCKS[k]) != "미국 지수 · 숏/인버스 ETF"][:16]
+            cols = st.columns(4)
+            for idx, nm in enumerate(us_popular):
+                cols[idx % 4].button(
+                    nm,
+                    key=f"qp_us_{US_STOCKS[nm]}",
+                    on_click=jump_to_stock,
+                    args=(nm, US_STOCKS[nm]),
+                    width="stretch",
+                )
+        with t_etf:
+            etf_items = list(KR_THEMES["국내 지수 · 인버스 ETF"].items()) + list(US_THEMES["미국 지수 · 숏/인버스 ETF"].items())
+            cols = st.columns(4)
+            for idx, (nm, tk_e) in enumerate(etf_items):
+                cols[idx % 4].button(
+                    nm,
+                    key=f"qp_etf_{tk_e}",
+                    on_click=jump_to_stock,
+                    args=(nm, tk_e),
+                    width="stretch",
+                )
+
+    if not active_q:
+        st.info("위 검색창에 종목명·티커를 입력하고 엔터 또는 **🔍 검색** 버튼을 누르거나, 위 **주요 종목 · ETF 목록**에서 종목을 선택해 주세요.")
         return
 
-    with st.spinner("종목 시세와 전략 신호를 불러오는 중..."):
+    ticker = c_resolve(active_q)
+    if not ticker:
+        st.error(f"'{active_q}' 종목을 찾지 못했습니다. 정확한 종목명·6자리 코드 또는 미국 티커를 입력해 주세요.")
+        return
+
+    with st.spinner(f"'{active_q}' 실시간 시세와 전략 신호를 불러오는 중..."):
         raw = c_load(ticker, period)
     if raw.empty or len(raw) < 60:
-        st.error(f"'{query}' ({ticker}) 시세 데이터를 불러오지 못했습니다. 종목명이나 코드를 확인해 주세요.")
+        st.error(f"'{active_q}' ({ticker}) 시세 데이터를 불러오지 못했습니다. 종목코드 또는 티커를 확인해 주세요.")
         return
 
     kr = is_korean(ticker)
@@ -973,32 +1082,6 @@ def render_stock_detail():
     sig = evaluate_daily_signals(d, kr=kr, fee=fee, macro=macro, theme=th_name)
     last, prev = d.iloc[-1], d.iloc[-2]
     chg = (last["Close"] / prev["Close"] - 1) * 100
-
-    # 모바일 빠른 종목 검색
-    def _sync_mobile_pick():
-        st.session_state["pick"] = st.session_state["mobile_pick"]
-
-    def _sync_mobile_q():
-        val = st.session_state.get("mobile_q", "").strip()
-        if val:
-            st.session_state["custom_query"] = val
-
-    with st.expander("다른 종목 빠르게 검색 · 변경"):
-        q_c1, q_c2 = st.columns([2, 1])
-        q_c1.selectbox(
-            "종목 목록",
-            QUICK_OPTS,
-            index=QUICK_OPTS.index(st.session_state["pick"]),
-            key="mobile_pick",
-            on_change=_sync_mobile_pick,
-        )
-        if st.session_state["pick"] == "직접 입력":
-            q_c2.text_input(
-                "종목명 / 코드 / 티커",
-                value=st.session_state["custom_query"],
-                key="mobile_q",
-                on_change=_sync_mobile_q,
-            )
 
     h1, h2 = st.columns([3, 1.2])
     h1.subheader(f"{name}  ({ticker})  ·  {th_name}")
