@@ -86,6 +86,14 @@ KR_THEMES: dict[str, dict[str, str]] = {
         "신한지주": "055550.KS",
         "메리츠금융지주": "138040.KS",
     },
+    "국내 지수 · 인버스 ETF": {
+        "KODEX 200": "069500.KS",
+        "KODEX 레버리지": "122630.KS",
+        "KODEX 200선물인버스2X": "252670.KS",
+        "KODEX 코스닥150선물인버스": "251340.KS",
+        "TIGER 미국나스닥100": "133690.KS",
+        "TIGER 미국S&P500": "360750.KS",
+    },
 }
 
 US_THEMES: dict[str, dict[str, str]] = {
@@ -159,7 +167,19 @@ US_THEMES: dict[str, dict[str, str]] = {
         "JP모건": "JPM",
         "버크셔해서웨이": "BRK-B",
     },
+    "미국 지수 · 숏/인버스 ETF": {
+        "QQQ (나스닥100)": "QQQ",
+        "SPY (S&P500)": "SPY",
+        "SQQQ (나스닥 3배 숏)": "SQQQ",
+        "SH (S&P500 1배 숏)": "SH",
+        "SOXL (반도체 3배 롱)": "SOXL",
+        "SOXS (반도체 3배 숏)": "SOXS",
+        "TLT (미 장기채)": "TLT",
+        "GLD (금 ETF)": "GLD",
+    },
 }
+
+INVERSE_TICKERS: set[str] = {"252670.KS", "251340.KS", "SQQQ", "SH", "SOXS"}
 
 KR_STOCKS: dict[str, str] = {n: t for group in KR_THEMES.values() for n, t in group.items()}
 US_STOCKS: dict[str, str] = {n: t for group in US_THEMES.values() for n, t in group.items()}
@@ -588,11 +608,82 @@ def market_session_status() -> str:
     return " · ".join(tags)
 
 
+def fetch_us_single_live(ticker: str) -> dict | None:
+    """개별 검색 미국 종목/ETF의 최신 실시간 체결가 조회 (2일 1분봉 prepost=True + fast_info 폴백)."""
+    t = _ticker(ticker)
+    try:
+        sub = t.history(period="2d", interval="1m", prepost=True, auto_adjust=True)
+        if sub is not None and not sub.empty and "Close" in sub.columns:
+            sub = sub.dropna(subset=["Close"])
+            sub = sub[sub["Close"] > 0]
+            if not sub.empty:
+                last_ts = sub.index[-1]
+                try:
+                    et = last_ts.tz_convert("America/New_York") if last_ts.tzinfo else last_ts
+                except Exception:
+                    et = last_ts
+                day = et.date()
+                today_sub = sub[sub.index.date == last_ts.date()]
+                hm = et.hour * 60 + et.minute
+                sess_lbl = "프리마켓" if hm < 9 * 60 + 30 else ("정규장" if hm < 16 * 60 else "애프터마켓")
+                o = float(today_sub["Open"].iloc[0]) if pd.notna(today_sub["Open"].iloc[0]) else float(today_sub["Close"].iloc[0])
+                h = float(today_sub["High"].max())
+                l = float(today_sub["Low"].min())
+                c = float(today_sub["Close"].iloc[-1])
+                v = float(today_sub["Volume"].fillna(0).sum())
+                return {
+                    "open": o,
+                    "high": max(h, o, c),
+                    "low": min(l, o, c),
+                    "close": c,
+                    "volume": v,
+                    "prev_close": None,
+                    "date": day,
+                    "state": sess_lbl,
+                    "time_et": et.strftime("%H:%M ET"),
+                }
+    except Exception:
+        pass
+    # 폴백: fast_info 최신가
+    try:
+        fi = t.fast_info
+        lp = fi.get("lastPrice") or fi.get("regularMarketPrice")
+        if lp and float(lp) > 0:
+            c = float(lp)
+            o = float(fi.get("open") or c)
+            h = float(fi.get("dayHigh") or max(o, c))
+            l = float(fi.get("dayLow") or min(o, c))
+            v = float(fi.get("lastVolume") or 0)
+            try:
+                from zoneinfo import ZoneInfo
+
+                day = dt.datetime.now(ZoneInfo("America/New_York")).date()
+            except Exception:
+                day = dt.datetime.now(dt.timezone(dt.timedelta(hours=-5))).date()
+            return {
+                "open": o,
+                "high": max(h, o, c),
+                "low": min(l, o, c),
+                "close": c,
+                "volume": v,
+                "prev_close": float(fi.get("previousClose")) if fi.get("previousClose") else None,
+                "date": day,
+                "state": "실시간",
+            }
+    except Exception:
+        pass
+    return None
+
+
 def fetch_ohlcv(ticker: str, interval: str = "1d", period: str = "2y", live_kr: bool = True, live_us: bool = True) -> pd.DataFrame:
-    """OHLCV 데이터 조회. 한국은 네이버 실시간, 미국은 프리·정규·애프터 1분봉 최신 체결가 자동 반영."""
+    """OHLCV 데이터 조회.
+    - 일봉: 한국은 네이버 실시간, 미국은 2일 1분봉(prepost=True)+fast_info 실시간 반영
+    - 미국 분봉: prepost=True로 프리·정규·애프터 최신 체결가까지 포함
+    """
+    use_prepost = bool(is_intraday(interval) and not is_korean(ticker))
     try:
         df = _ticker(ticker).history(
-            period=period, interval=interval, auto_adjust=True, prepost=False
+            period=period, interval=interval, auto_adjust=True, prepost=use_prepost
         )
     except Exception:
         return pd.DataFrame()
@@ -605,7 +696,7 @@ def fetch_ohlcv(ticker: str, interval: str = "1d", period: str = "2y", live_kr: 
             if q:
                 df = apply_live_bar(df, q, tz_hours=9)
         elif live_us and not is_korean(ticker) and not ticker.startswith("^") and "=" not in ticker:
-            q = fetch_us_realtime_batch([ticker]).get(ticker)
+            q = fetch_us_single_live(ticker)
             if q:
                 df = apply_live_bar(df, q, tz_hours=-5)
     return df
