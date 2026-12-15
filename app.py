@@ -19,8 +19,13 @@ from core.fundamentals import analyze_fundamentals
 from core.indicators import add_indicators
 from core.macro import (analyze_macro, build_post_release_brief,
                         fetch_fred_releases, fetch_market_news)
+from core.mentory import (US_TOP10_TICKERS, analyze_52w_and_distribution,
+                          build_mentory_watchlist)
 from core.scanner import fetch_base_histories, scan_with_realtime
 from core.signals import evaluate_daily_signals
+from core.songchard import (fetch_overnight_us_sectors,
+                            format_morning_alert_text, run_songchard_scan,
+                            send_push_notification)
 
 st.set_page_config(
     page_title="SignalDesk · 주식 추세 · 매매 타이밍 분석",
@@ -195,6 +200,23 @@ def c_scan(scope: str, extra_tuple: tuple[str, ...], macro_score_key: int):
     base = c_base_histories(scope, extra_tuple)
     res, themes = scan_with_realtime(base, macro=macro)
     return res, themes, now_kst_str()
+
+
+@st.cache_data(ttl=25, show_spinner=False)
+def c_songchard(min_eok: int, min_cnt: int):
+    return run_songchard_scan(min_value_eok=min_eok, min_theme_count=min_cnt)
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def c_us_overnight():
+    return fetch_overnight_us_sectors()
+
+
+@st.cache_data(ttl=45, show_spinner=False)
+def c_mentory_watch(extra_tuple: tuple[str, ...], live_items: tuple[tuple[str, float], ...]):
+    base = c_base_histories("전체", extra_tuple)
+    live_map = dict(live_items)
+    return build_mentory_watchlist(base, live_prices=live_map), now_kst_str()
 
 
 # ============================ 포맷 / 차트 ============================
@@ -471,14 +493,100 @@ def build_chart(
     return fig
 
 
+def build_investor_dist_chart(m52: dict, tk: str, dark: bool = False):
+    """52주 가격대별 추정 투자자 매수 분포 (발바닥 · 무릎 · 허리 · 어깨 · 머리) 수평 차트."""
+    bg = "#0d1117" if dark else "#ffffff"
+    text_c = "#e6edf3" if dark else "#191f28"
+    tick_c = "#8b949e" if dark else "#6b7684"
+    grid_c = "rgba(255,255,255,0.07)" if dark else "rgba(0,0,0,0.06)"
+
+    zone_colors = {
+        "발바닥": "#10b981",
+        "무릎": "#22c55e",
+        "허리": "#f59e0b",
+        "어깨": "#f97316",
+        "머리": "#ef4444",
+    }
+    prof = m52["profile"]
+    y_mids = [p["mid"] for p in prof]
+    x_pcts = [p["vol_pct"] for p in prof]
+    colors = [zone_colors.get(p["zone"], "#94a3b8") for p in prof]
+    hover_txt = [
+        f"구간: {fmt_price(p['low'], tk)} ~ {fmt_price(p['high'], tk)} ({p['zone']})<br>1년 거래 비중: {p['vol_pct']:.1f}%"
+        for p in prof
+    ]
+
+    fig = go.Figure()
+    fig.add_trace(
+        go.Bar(
+            x=x_pcts,
+            y=y_mids,
+            orientation="h",
+            marker=dict(color=colors, line=dict(width=0.5, color=bg)),
+            hovertext=hover_txt,
+            hovertemplate="%{hovertext}<extra></extra>",
+            showlegend=False,
+        )
+    )
+
+    # 현재가 수평선
+    fig.add_hline(
+        y=m52["close"],
+        line_color="#3182f6" if not dark else "#58a6ff",
+        line_width=2.2,
+        annotation_text=f"◀ 현재가 {fmt_price(m52['close'], tk)} ({m52['zone_key']})",
+        annotation_position="top right",
+        annotation_font=dict(size=11, color="#3182f6" if not dark else "#58a6ff"),
+    )
+    # 1년 추정 투자자 평균단가(VWAP) 수평선
+    fig.add_hline(
+        y=m52["avg_cost_1y"],
+        line_dash="dot",
+        line_color="#a855f7",
+        line_width=1.6,
+        annotation_text=f"1년 추정 평균단가 {fmt_price(m52['avg_cost_1y'], tk)}",
+        annotation_position="bottom right",
+        annotation_font=dict(size=10, color="#a855f7"),
+    )
+
+    kr = is_korean(tk)
+    fig.update_xaxes(
+        title="1년 거래량 비중 (%)",
+        fixedrange=True,
+        showgrid=True,
+        gridcolor=grid_c,
+        tickfont=dict(size=10, color=tick_c),
+        title_font=dict(size=11, color=tick_c),
+    )
+    fig.update_yaxes(
+        fixedrange=True,
+        tickformat=",.0f" if kr else ",.2f",
+        tickprefix="" if kr else "$",
+        ticksuffix="원" if kr else "",
+        gridcolor=grid_c,
+        tickfont=dict(size=10, color=tick_c),
+    )
+    fig.update_layout(
+        height=340,
+        plot_bgcolor=bg,
+        paper_bgcolor=bg,
+        font=dict(color=text_c),
+        dragmode=False,
+        margin=dict(l=10, r=12, t=22, b=10),
+        bargap=0.14,
+    )
+    return fig
+
+
 # ============================ 상태 초기화 ============================
 QUICK_OPTS = ["선택하세요"] + [f"KR · {k}" for k in KR_STOCKS] + [f"US · {k}" for k in US_STOCKS]
 
-PAGES = ["오늘의 추천 종목", "시장 분위기", "유망 테마", "종목 상세 분석"]
+PAGES = ["오늘의 추천 종목", "장초반 수급·대장주", "유망 테마", "시장 분위기", "종목 상세 분석"]
 PAGE_SHORT = {
     "오늘의 추천 종목": "추천 종목",
-    "시장 분위기": "시장 분위기",
+    "장초반 수급·대장주": "장초반 대장주",
     "유망 테마": "유망 테마",
+    "시장 분위기": "시장 분위기",
     "종목 상세 분석": "종목 분석",
 }
 
@@ -522,6 +630,9 @@ with st.sidebar:
         period = PERIOD_OPTIONS[period_label]
         show_bg = st.toggle("차트에 상승·하락 구간 색 표시", value=True)
         st.caption("종목 검색은 메인 화면 상단 검색창과 주요 종목 목록에서 바로 이용할 수 있습니다.")
+    elif page == "장초반 수급·대장주":
+        st.caption("송차드 5단계 전략: 코스피·코스닥 통합 거래대금 상위 30 → 3종목 이상 테마 묶기 → 뉴스 재료 → 대장주 → 위험 종목 제외")
+        st.caption("장 초반(09:00~09:30)에는 상단 '⚡ 30초 자동갱신'을 켜두시면 수급 지속 여부를 실시간으로 확인하실 수 있습니다.")
     elif page == "시장 분위기":
         st.caption("코스피·코스닥·나스닥, 금리, 공포지수(VIX), 환율, 금·유가 흐름을 쉽게 정리해 드립니다.")
     else:
@@ -544,7 +655,7 @@ with st.sidebar:
     st.divider()
     st.caption(
         f"• 분석 대상: 국내 {len(KR_STOCKS)}개 · 해외 {len(US_STOCKS)}개 (ETF 포함)\n"
-        "• 국내 시세: 네이버 금융 실시간\n"
+        "• 장초반 대장주: 코스피+코스닥 전체 실시간 거래대금 상위\n"
         "• 미국 시세: 1분봉 실시간 (프리·정규·애프터)\n\n"
         "본 서비스는 투자 참고용 분석 도구이며, 모든 투자 판단과 책임은 본인에게 있습니다."
     )
@@ -554,7 +665,7 @@ dark_mode = st.session_state["dark_mode"]
 inject_theme_css(dark_mode)
 
 # 상단 네비게이션 (모바일·데스크톱 공통)
-nav_cols = st.columns(4)
+nav_cols = st.columns(len(PAGES))
 for col, p in zip(nav_cols, PAGES):
     col.button(
         PAGE_SHORT[p],
@@ -576,6 +687,9 @@ if bar_r.button("🔄 갱신", key="global_refresh", width="stretch"):
     c_scan.clear()
     c_load.clear()
     c_load_tf.clear()
+    c_songchard.clear()
+    c_us_overnight.clear()
+    c_mentory_watch.clear()
     st.rerun()
 
 
@@ -619,13 +733,143 @@ def _render_stock_cards(items: list[dict], prefix: str):
 
 
 # ============================ 화면 1: 오늘의 추천 종목 ============================
+def _render_mentory_52w_category(results: list[dict]):
+    """추천 종목 내 새 카테고리: 멘토리 전략 기반 52주 저점 & 무릎/허리/어깨 공략."""
+    st.markdown("### 🎯 52주 저점 공략 · 우량주 분할 매수 (멘토리 전략)")
+    st.caption(
+        "미국 시가총액 TOP 10 등 우량 대형주 중 52주 저점과 '무릎 이하'까지 충분히 싸진 종목만 골라 "
+        "분할 매수하고, 수익 구간(+20% 단위)에서 분할 매도해 원금을 회수하는 역추세 전략입니다."
+    )
+
+    extra_list = tuple(x.strip() for x in st.session_state.get("extra_txt", "").split(",") if x.strip())
+    live_items = tuple(sorted((r["ticker"], round(float(r["price"]), 4)) for r in results))
+    with st.spinner("전체 종목의 52주 위치와 투자자 매수 분포(발바닥~머리)를 계산하는 중..."):
+        m_all, m_time = c_mentory_watch(extra_list, live_items)
+
+    if not m_all:
+        st.warning("52주 저점 분석 데이터를 불러오지 못했습니다.")
+        return
+
+    uni_choice = st.radio(
+        "분석 대상 그룹",
+        [
+            "🇺🇸 미국 시총 TOP 10 (멘토리 핵심)",
+            "🇺🇸 해외 주요 종목 전체",
+            "🇰🇷 국내 대표 대형주",
+            "🌐 전체 종목 52주 저점 TOP",
+        ],
+        index=0,
+        horizontal=True,
+        key="mentory_uni",
+    )
+
+    if uni_choice.startswith("🇺🇸 미국 시총"):
+        filtered = [x for x in m_all if x["is_us_top10"]]
+    elif uni_choice.startswith("🇺🇸 해외"):
+        filtered = [x for x in m_all if not x["is_kr"] and x["theme"] != "미국 지수 · 숏/인버스 ETF"]
+    elif uni_choice.startswith("🇰🇷 국내"):
+        filtered = [x for x in m_all if x["is_kr_large"]]
+    else:
+        filtered = [
+            x for x in m_all
+            if x["theme"] not in ("국내 지수 · 인버스 ETF", "미국 지수 · 숏/인버스 ETF")
+        ]
+
+    buy_zone = [x for x in filtered if x["zone_key"] in ("발바닥", "무릎")]
+    wait_zone = [x for x in filtered if x["zone_key"] == "허리"]
+    high_zone = [x for x in filtered if x["zone_key"] in ("어깨", "머리")]
+
+    ms1, ms2, ms3, ms4 = st.columns(4)
+    ms1.metric("대상 종목", f"{len(filtered)}종목", f"갱신 {m_time}", delta_color="off")
+    ms2.metric("🟢 분할 매수 구간 (발바닥·무릎)", f"{len(buy_zone)}종목")
+    ms3.metric("⚪ 매수 보류 (허리·중간)", f"{len(wait_zone)}종목")
+    ms4.metric("🔴 추격 금지 · 분할매도 점검 (어깨·머리)", f"{len(high_zone)}종목")
+
+    st.markdown("#### 🟢 지금 52주 저점 · 무릎 이하 구간 (분할 매수 관심)")
+    if not buy_zone:
+        st.info(
+            "현재 선택한 그룹에서 **52주 저점(발바닥·무릎)** 구간까지 내려온 종목이 없습니다. "
+            "멘토리 원칙상 중간 가격(허리)이나 고점에서는 성급히 추격하지 않고 저점이 올 때까지 기다립니다."
+        )
+    else:
+        show_cards = buy_zone[:9]
+        for i in range(0, len(show_cards), 3):
+            cols = st.columns(3)
+            for col, x in zip(cols, show_cards[i: i + 3]):
+                with col.container(border=True):
+                    tl, tr = st.columns([2, 1.3])
+                    tl.markdown(f"**{x['market']} {x['name']}**  \n`{x['ticker']}` · {x['theme']}")
+                    tr.metric("현재가", fmt_price(x["close"], x["ticker"]), f"{x['chg']:+.1f}%", label_visibility="collapsed")
+                    st.markdown(f"**{x['zone_label']}**  |  52주 위치 **{x['pos_52w_pct']:.1f}%**")
+                    st.progress(int(min(max(round(x["pos_52w_pct"]), 0), 100)))
+                    st.caption(
+                        f"52주 최저 **{fmt_price(x['low_52w'], x['ticker'])}** ({x['from_low_pct']:+.1f}%) ~ "
+                        f"최고 **{fmt_price(x['high_52w'], x['ticker'])}** ({x['from_high_pct']:+.1f}%)"
+                    )
+                    st.caption(
+                        f"1년 추정 평균단가 **{fmt_price(x['avg_cost_1y'], x['ticker'])}** · "
+                        f"수익 투자자 **{x['profit_holder_pct']:.0f}%** / 손실 **{x['loss_holder_pct']:.0f}%**"
+                    )
+                    st.markdown(f"{x['mentory_badge']}")
+                    st.button(
+                        f"{x['name']} 52주 분포 · 상세 분석",
+                        key=f"go_m52_{x['ticker']}",
+                        on_click=jump_to_stock,
+                        args=(x["name"], x["ticker"]),
+                        width="stretch",
+                    )
+
+    st.markdown("#### 📊 그룹 전체 52주 가격 위치 & 투자자 구간 비교 (저점 가까운 순)")
+    tbl_m = pd.DataFrame(
+        [
+            {
+                "종목": f"{x['market']} {x['name']}",
+                "티커": x["ticker"],
+                "현재가": fmt_price(x["close"], x["ticker"]),
+                "등락률": f"{x['chg']:+.1f}%",
+                "52주 위치(%)": x["pos_52w_pct"],
+                "구간 (발바닥~머리)": x["zone_label"],
+                "저점 대비": f"{x['from_low_pct']:+.1f}%",
+                "고점 대비": f"{x['from_high_pct']:+.1f}%",
+                "추정 수익자(%)": x["profit_holder_pct"],
+                "멘토리 판정": x["mentory_badge"],
+            }
+            for x in filtered
+        ]
+    )
+    st.dataframe(
+        tbl_m,
+        hide_index=True,
+        width="stretch",
+        column_config={
+            "52주 위치(%)": st.column_config.ProgressColumn(
+                "52주 위치(%)", min_value=0, max_value=100, format="%.1f%%"
+            ),
+            "추정 수익자(%)": st.column_config.ProgressColumn(
+                "추정 수익자(%)", min_value=0, max_value=100, format="%.0f%%"
+            ),
+        },
+    )
+
+    with st.expander("📘 멘토리 52주 저점 공략 · 분할 매수/매도 핵심 원칙 보기"):
+        st.markdown(
+            """
+- **1. 52주 저점 + 무릎 이하에서만 분할 매수**: 고점이나 중간(허리) 구간은 물리면 수년간 묶일 수 있으므로 피하고, 저점 근처에 왔을 때 소량부터 분할 진입합니다.
+- **2. 장기주도 수익 구간마다 분할 매도 (+20% 원금 회수법)**: 예) 1,000만 원 매수 → +20% 오를 때마다 200만 원씩 매도해 5회 반복하면 **내 원금은 0원**이 되고 수익금으로만 부담 없이 장기 보유할 수 있습니다. 확보한 현금은 다음 하락장 총알로 활용합니다.
+- **3. 미국 주식은 밤(본장) 대신 낮(데이장 10:00~17:30)에 매매**: 간밤 연준 발표·기업 뉴스를 아침에 차분히 확인한 뒤, 맑은 정신으로 감정에 휘둘리지 않고 이성적으로 주문합니다.
+- **※ 데이터 안내**: '추정 수익자 비율 및 발바닥~머리 분포'는 최근 1년 시장 전체의 가격대별 거래량(Volume Profile)을 가중해 산출한 객관적 추정치입니다.
+"""
+        )
+
+
 def render_recommender():
     h1, h2 = st.columns([3.5, 1])
-    h1.subheader("오늘의 매수 신호 종목")
-    h1.caption("국내·해외 주요 114개 종목을 10가지 검증된 투자 전략과 현재 시장 분위기로 분석해 추천합니다.")
+    h1.subheader("오늘의 추천 종목")
+    h1.caption("10대 트레이더 추세·매수/숏 추천과 멘토리 52주 저점 공략 전략을 카테고리별로 확인하세요.")
     if h2.button("전체 다시 분석", type="primary", width="stretch"):
         c_macro.clear()
         c_scan.clear()
+        c_mentory_watch.clear()
 
     macro = c_macro()
     mw_title, mw_lvl, mw_outlook, mw_cash = macro["weather"]
@@ -639,121 +883,351 @@ def render_recommender():
         st.error("시세 데이터를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.")
         return
 
-    def _match_horizon(r: dict) -> bool:
-        if horizon_filter == "전체":
-            return True
-        if horizon_filter == "단기":
-            return "단기" in r["horizon_short"]
-        if horizon_filter == "스윙":
-            return "스윙" in r["horizon_short"]
-        return r["horizon_short"] == horizon_filter
+    rec_tab1, rec_tab2 = st.tabs(["🔥 10대 트레이더 매수 · 숏 추천", "🎯 52주 저점 공략 (멘토리 전략)"])
 
-    buys = [
-        r for r in results
-        if r["tier"] == "BUY"
-        and r["n_buy"] >= min_signals
-        and (not strict_stage2 or r["stage"] == 2)
-        and _match_horizon(r)
-    ]
-    watches = [r for r in results if r["tier"] == "WATCH" and _match_horizon(r)]
-    shorts = [r for r in results if r["tier"] == "SHORT"]
-    inv_rising = [
-        r for r in results
-        if r.get("is_inverse") and (r["stage"] == 2 or r["ret20"] >= 2.0 or r["n_buy"] >= 1)
-    ]
-    hot_themes = [t for t in themes if t["cycle_tier"] in ("LEADING", "TURNING")]
+    with rec_tab2:
+        _render_mentory_52w_category(results)
 
-    s1, s2, s3, s4 = st.columns(4)
-    s1.metric("분석한 종목 수", f"{len(results)}종목", f"갱신 {scanned_at}", delta_color="off")
-    s2.metric("오늘 매수 신호", f"{len(buys)}종목", f"국내 {sum(r['is_kr'] for r in buys)} · 해외 {sum(not r['is_kr'] for r in buys)}", delta_color="off")
-    s3.metric("곧 매수 기회 (관심)", f"{len(watches)}종목")
-    s4.metric("📉 숏 · 인버스 후보", f"{len(shorts)}종목", f"상승 인버스 ETF {len(inv_rising)}개", delta_color="off")
+    with rec_tab1:
+        def _match_horizon(r: dict) -> bool:
+            if horizon_filter == "전체":
+                return True
+            if horizon_filter == "단기":
+                return "단기" in r["horizon_short"]
+            if horizon_filter == "스윙":
+                return "스윙" in r["horizon_short"]
+            return r["horizon_short"] == horizon_filter
 
-    if hot_themes:
-        preview = "  ·  ".join(f"**{t['market']} {t['theme']}** ({t['avg_r20']:+.1f}%)" for t in hot_themes[:4])
-        st.info(f"**지금 주목할 테마**: {preview}")
+        buys = [
+            r for r in results
+            if r["tier"] == "BUY"
+            and r["n_buy"] >= min_signals
+            and (not strict_stage2 or r["stage"] == 2)
+            and _match_horizon(r)
+        ]
+        watches = [r for r in results if r["tier"] == "WATCH" and _match_horizon(r)]
+        shorts = [r for r in results if r["tier"] == "SHORT"]
+        inv_rising = [
+            r for r in results
+            if r.get("is_inverse") and (r["stage"] == 2 or r["ret20"] >= 2.0 or r["n_buy"] >= 1)
+        ]
+        hot_themes = [t for t in themes if t["cycle_tier"] in ("LEADING", "TURNING")]
 
-    st.markdown("### 오늘 매수 신호가 뜬 종목")
-    if not buys:
-        st.info("현재 조건과 시장 분위기를 통과한 매수 추천 종목이 없습니다. 무리하게 사지 않고 아래 관심 종목이나 숏/인버스 참고 종목을 지켜보는 것이 좋습니다.")
-    else:
-        _render_stock_cards(buys, "go_buy")
+        s1, s2, s3, s4 = st.columns(4)
+        s1.metric("분석한 종목 수", f"{len(results)}종목", f"갱신 {scanned_at}", delta_color="off")
+        s2.metric("오늘 매수 신호", f"{len(buys)}종목", f"국내 {sum(r['is_kr'] for r in buys)} · 해외 {sum(not r['is_kr'] for r in buys)}", delta_color="off")
+        s3.metric("곧 매수 기회 (관심)", f"{len(watches)}종목")
+        s4.metric("📉 숏 · 인버스 후보", f"{len(shorts)}종목", f"상승 인버스 ETF {len(inv_rising)}개", delta_color="off")
 
-    st.markdown("### 곧 매수 기회 · 관심 종목")
-    st.caption("상승 추세(2단계)에서 고점 돌파가 코앞이거나, 바닥(1단계)에서 상승 전환을 앞둔 종목입니다.")
-    if not watches:
-        st.caption("현재 해당하는 관심 종목이 없습니다.")
-    else:
-        _render_stock_cards(watches, "go_watch")
+        if hot_themes:
+            preview = "  ·  ".join(f"**{t['market']} {t['theme']}** ({t['avg_r20']:+.1f}%)" for t in hot_themes[:4])
+            st.info(f"**지금 주목할 테마**: {preview}")
 
-    # ---------- 📉 분명한 하락 추세 · 숏 포지션 / 인버스 ETF 참고 ----------
-    st.markdown("### 📉 하락 추세 지속 예상 · 숏 포지션 / 인버스 ETF 참고")
-    st.caption("4단계 하락 추세와 이동평균 역배열이 뚜렷하며 반등 신호가 없는 하락 종목과, 하락장에 수익이 나는 인버스 ETF를 함께 보여줍니다.")
-    if inv_rising:
-        st.markdown("**🔄 하락장 대응 · 강세 인버스 ETF (매수 진입으로 하락에 베팅)**")
-        _render_stock_cards(inv_rising[:6], "go_inv")
-    if shorts:
-        st.markdown("**📉 분명한 하락 추세 종목 (숏 포지션 참고 · 상위 6종목)**")
-        top_shorts = shorts[:6]
-        for i in range(0, len(top_shorts), 3):
-            cols = st.columns(3)
-            for col, r in zip(cols, top_shorts[i: i + 3]):
-                with col.container(border=True):
-                    top_l, top_r = st.columns([2, 1.3])
-                    sess_badge = f" · `{r['session_tag']}`" if r.get("session_tag") else ""
-                    top_l.markdown(f"**{r['market']} {r['name']}**  \n`{r['ticker']}` · {r['theme']}{sess_badge}")
-                    top_r.metric("현재가", fmt_price(r["price"], r["ticker"]), f"{r['chg']:+.1f}%", label_visibility="collapsed")
-                    st.markdown(f"🔴 **{r['stage_label']}**  |  20일 **{r['ret20']:+.1f}%**")
-                    st.caption(f"📉 {r['reason']}")
-                    sp = r.get("short_plan")
-                    if sp:
-                        st.markdown(
-                            f"숏 진입 **{fmt_price(sp['entry_price'], r['ticker'])}** · "
-                            f"목표 하락 **{fmt_price(sp['target_price'], r['ticker'])}** (+{sp['target_pct']:.1f}%) · "
-                            f"상방 손절 **{fmt_price(sp['stop_price'], r['ticker'])}** ({sp['stop_pct']:+.1f}%)"
+        st.markdown("### 오늘 매수 신호가 뜬 종목")
+        if not buys:
+            st.info("현재 조건과 시장 분위기를 통과한 매수 추천 종목이 없습니다. 무리하게 사지 않고 아래 관심 종목이나 숏/인버스 참고 종목을 지켜보는 것이 좋습니다.")
+        else:
+            _render_stock_cards(buys, "go_buy")
+
+        st.markdown("### 곧 매수 기회 · 관심 종목")
+        st.caption("상승 추세(2단계)에서 고점 돌파가 코앞이거나, 바닥(1단계)에서 상승 전환을 앞둔 종목입니다.")
+        if not watches:
+            st.caption("현재 해당하는 관심 종목이 없습니다.")
+        else:
+            _render_stock_cards(watches, "go_watch")
+
+        # ---------- 📉 분명한 하락 추세 · 숏 포지션 / 인버스 ETF 참고 ----------
+        st.markdown("### 📉 하락 추세 지속 예상 · 숏 포지션 / 인버스 ETF 참고")
+        st.caption("4단계 하락 추세와 이동평균 역배열이 뚜렷하며 반등 신호가 없는 하락 종목과, 하락장에 수익이 나는 인버스 ETF를 함께 보여줍니다.")
+        if inv_rising:
+            st.markdown("**🔄 하락장 대응 · 강세 인버스 ETF (매수 진입으로 하락에 베팅)**")
+            _render_stock_cards(inv_rising[:6], "go_inv")
+        if shorts:
+            st.markdown("**📉 분명한 하락 추세 종목 (숏 포지션 참고 · 상위 6종목)**")
+            top_shorts = shorts[:6]
+            for i in range(0, len(top_shorts), 3):
+                cols = st.columns(3)
+                for col, r in zip(cols, top_shorts[i: i + 3]):
+                    with col.container(border=True):
+                        top_l, top_r = st.columns([2, 1.3])
+                        sess_badge = f" · `{r['session_tag']}`" if r.get("session_tag") else ""
+                        top_l.markdown(f"**{r['market']} {r['name']}**  \n`{r['ticker']}` · {r['theme']}{sess_badge}")
+                        top_r.metric("현재가", fmt_price(r["price"], r["ticker"]), f"{r['chg']:+.1f}%", label_visibility="collapsed")
+                        st.markdown(f"🔴 **{r['stage_label']}**  |  20일 **{r['ret20']:+.1f}%**")
+                        st.caption(f"📉 {r['reason']}")
+                        sp = r.get("short_plan")
+                        if sp:
+                            st.markdown(
+                                f"숏 진입 **{fmt_price(sp['entry_price'], r['ticker'])}** · "
+                                f"목표 하락 **{fmt_price(sp['target_price'], r['ticker'])}** (+{sp['target_pct']:.1f}%) · "
+                                f"상방 손절 **{fmt_price(sp['stop_price'], r['ticker'])}** ({sp['stop_pct']:+.1f}%)"
+                            )
+                        st.button(
+                            f"{r['name']} 차트 · 상세 분석",
+                            key=f"go_short_{r['ticker']}",
+                            on_click=jump_to_stock,
+                            args=(r["name"], r["ticker"]),
+                            width="stretch",
                         )
-                    st.button(
-                        f"{r['name']} 차트 · 상세 분석",
-                        key=f"go_short_{r['ticker']}",
-                        on_click=jump_to_stock,
-                        args=(r["name"], r["ticker"]),
-                        width="stretch",
-                    )
-        st.warning("⚠️ 숏(공매도) 및 레버리지·인버스 ETF는 급반등 시 손실 폭이 커질 수 있습니다. 반드시 상방 손절가를 정하고 짧게·소액으로만 활용하세요.")
-    elif not inv_rising:
-        st.caption("현재 뚜렷한 숏 포지션 또는 강세 인버스 ETF 후보가 없습니다.")
+            st.warning("⚠️ 숏(공매도) 및 레버리지·인버스 ETF는 급반등 시 손실 폭이 커질 수 있습니다. 반드시 상방 손절가를 정하고 짧게·소액으로만 활용하세요.")
+        elif not inv_rising:
+            st.caption("현재 뚜렷한 숏 포지션 또는 강세 인버스 ETF 후보가 없습니다.")
 
-    col_x, col_y = st.columns(2)
-    with col_x:
-        with st.expander(f"전체 종목 분석 결과 한눈에 보기 ({len(results)}종목)"):
-            tbl = pd.DataFrame(
-                [
-                    {
-                        "시장": r["market"],
-                        "테마": r["theme"],
-                        "종목": r["name"],
-                        "현재가": fmt_price(r["price"], r["ticker"]),
-                        "등락률": f"{r['chg']:+.1f}%",
-                        "20일 수익": f"{r['ret20']:+.1f}%",
-                        "주가 추세": r["stage_label"],
-                        "추천 구분": {"BUY": f"매수({r['n_buy']})", "WATCH": "관심", "SHORT": "📉 숏(하락)", "NONE": "관망"}[r["tier"]],
-                        "추천 기간": r["horizon_short"],
-                        "매수 신호 트레이더": r["buy_strats"],
-                    }
-                    for r in results
-                ]
-            )
-            st.dataframe(tbl, hide_index=True, width="stretch")
+        col_x, col_y = st.columns(2)
+        with col_x:
+            with st.expander(f"전체 종목 분석 결과 한눈에 보기 ({len(results)}종목)"):
+                tbl = pd.DataFrame(
+                    [
+                        {
+                            "시장": r["market"],
+                            "테마": r["theme"],
+                            "종목": r["name"],
+                            "현재가": fmt_price(r["price"], r["ticker"]),
+                            "등락률": f"{r['chg']:+.1f}%",
+                            "20일 수익": f"{r['ret20']:+.1f}%",
+                            "주가 추세": r["stage_label"],
+                            "추천 구분": {"BUY": f"매수({r['n_buy']})", "WATCH": "관심", "SHORT": "📉 숏(하락)", "NONE": "관망"}[r["tier"]],
+                            "추천 기간": r["horizon_short"],
+                            "매수 신호 트레이더": r["buy_strats"],
+                        }
+                        for r in results
+                    ]
+                )
+                st.dataframe(tbl, hide_index=True, width="stretch")
 
-    with col_y:
-        with st.expander("종목 추천 기준 쉽게 보기"):
-            st.markdown(
-                """
+        with col_y:
+            with st.expander("종목 추천 기준 쉽게 보기"):
+                st.markdown(
+                    """
 - **시장 분위기 자동 반영**: 미국 금리, 공포지수(VIX), 코스피·나스닥 추세, 환율을 점수화해 시장이 불안할 때는 추천 기준을 더 까다롭게, 손절선을 더 짧게 조정합니다.
 - **매수 추천 기준**: 하락 추세(4단계) 종목과 당일 급락(-3.5% 이하) 종목은 제외하고, 유명 트레이더 10인의 전략 중 매수 신호가 뜬 종목을 상승 추세(2단계)·복수 신호 순으로 보여줍니다.
 - **안내**: 본 서비스는 공개 시세 기반의 분석 참고 도구이며, 최종 투자 판단과 책임은 본인에게 있습니다.
 """
+                )
+
+
+# ============================ 화면 1-B: 장초반 수급·대장주 (송차드 전략) ============================
+def render_songchard():
+    h1, h2 = st.columns([3.5, 1])
+    h1.subheader("⚡ 장초반 수급 · 테마 대장주 (송차드 5단계 전략)")
+    h1.caption(
+        "국내 코스피·코스닥 통합 거래대금 상위 30 → 같은 업종 3종목+ 묶기 → 뉴스 재료 확인 → 대장주 선별 → 위험 종목 제외까지 10분 루틴을 자동화했습니다."
+    )
+    if h2.button("실시간 다시 스캔", type="primary", width="stretch"):
+        c_songchard.clear()
+        c_us_overnight.clear()
+
+    from core.songchard import get_morning_phase_info
+
+    ph = get_morning_phase_info()
+    if ph["phase"] == "OPEN_GOLDEN":
+        st.error(f"### {ph['badge']}  ({ph['time_str']})\n{ph['guide']}  \n💡 상단 **⚡ 30초 자동갱신**을 켜두시면 장 초반 거래대금 유입 변화를 실시간 추적합니다.")
+    elif ph["phase"] == "PREOPEN":
+        st.warning(f"### {ph['badge']}  ({ph['time_str']})\n{ph['guide']}")
+    else:
+        st.info(f"### {ph['badge']}  ({ph['time_str']})\n{ph['guide']}")
+
+    # 1단계 필터 옵션 (시간대별 권장 거래대금 자동 적용, 직접 조절 가능)
+    fc1, fc2, fc3 = st.columns([1.4, 1.2, 2.0])
+    min_eok = fc1.number_input(
+        "최소 거래대금 (억 원)",
+        min_value=50,
+        max_value=5000,
+        value=int(ph["recommended_min_eok"]),
+        step=50,
+        help="장 마감 후 기본 1,000억 원 / 장 초반(09:00~09:30)에는 경과 시간에 맞춰 자동 낮춤",
+    )
+    min_cnt = fc2.slider("테마 최소 종목 수", 2, 5, 3, help="송차드 기본 기준: 상위 30개 중 같은 업종 3개 이상")
+    fc3.caption(
+        "자동 제외 적용 중: **ETF · ETN · 스팩(SPAC) · 우선주 · 관리종목 · 거래정지 · 4일 연속 급등주**  \n"
+        "코스피 + 코스닥을 합쳐 시장 전체의 자금 쏠림을 한눈에 봅니다."
+    )
+
+    with st.spinner("코스피·코스닥 실시간 거래대금 상위 30과 업종·뉴스를 분석하는 중..."):
+        sc = c_songchard(int(min_eok), int(min_cnt))
+
+    if not sc.get("ok"):
+        st.warning(sc.get("note") or "거래대금 상위 종목을 불러오지 못했습니다.")
+        return
+
+    bull_themes = [t for t in sc["themes"] if t["is_bull"]]
+    bear_themes = [t for t in sc["themes"] if not t["is_bull"]]
+    cands = sc["final_candidates"]
+
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("1단계 통과 (상위 30)", f"{len(sc['top_stocks'])}종목", f"ETF·스팩 등 {sc['excluded_step1_count']}개 제외", delta_color="off")
+    k2.metric("2단계 상승 테마", f"{len(bull_themes)}개 테마", f"하락 쏠림 {len(bear_themes)}개 구분", delta_color="off")
+    k3.metric("🎯 최종 압축 후보", f"{len(cands)}종목", "대장주 · 예외적 2등주", delta_color="off")
+    k4.metric("⛔ 5단계 자동 제외", f"{len(sc['excluded_danger'])}종목", "관리·정지·연속급등", delta_color="off")
+
+    # ---------------- 최종 압축 후보 3~4종목 ----------------
+    st.markdown("### 🎯 최종 압축 후보 (3~4종목 · 대장주 중심)")
+    if not cands:
+        st.warning(
+            "**오늘은 기준을 통과한 상승 테마 대장주 후보가 없습니다.**  \n"
+            "송차드 원칙: *'확인이 안 되면 안 산다. 후보가 하나도 안 남는 날은 매매를 쉬는 날입니다.'*"
+        )
+    else:
+        cols = st.columns(min(len(cands), 4))
+        for col, c in zip(cols, cands):
+            with col.container(border=True):
+                st.markdown(f"**{c['role']}**")
+                tl, tr = st.columns([1.8, 1.4])
+                tl.markdown(f"#### {c['name']}\n`{c['code']}` · {c['market']} · **{c['theme']}**")
+                tr.metric("현재가", f"{c['price']:,}원", f"{c['chg']:+.1f}%", label_visibility="collapsed")
+                st.markdown(f"거래대금 **{c['val_str']}** (순위 {c['rank']}위) · 방어력 **{c['defense_score']:.0f}점**")
+                st.caption(f"{c['theme_badge']}  \n{c['news_badge']}")
+                st.button(
+                    f"{c['name']} 차트 · 상세 분석",
+                    key=f"go_sc_{c['code']}",
+                    on_click=jump_to_stock,
+                    args=(c["name"], c["ticker"]),
+                    width="stretch",
+                )
+
+    # ---------------- 2~4단계: 테마별 상세 + 뉴스 재료 + 대장주 ----------------
+    st.markdown("### 🔥 2~4단계 · 돈이 몰린 테마별 대장주 & 뉴스 재료 확인")
+    if bull_themes:
+        for th in bull_themes:
+            with st.container(border=True):
+                th_l, th_r = st.columns([2.6, 1.4])
+                th_l.markdown(f"#### 🔥 [{th['theme']}]  ({th['count']}종목 · 평균 **{th['avg_chg']:+.1f}%** · 합계 **{th['total_val_str']}**)")
+                th_l.markdown(f"**{th['cont_badge']}**")
+                na = th["news_analysis"]
+                th_r.markdown(f"**3단계 재료 진단**  \n{na['badge']}")
+                st.caption(na["note"])
+
+                # 대장주 중심 종목표
+                rows_th = [
+                    {
+                        "역할": x["role"],
+                        "종목명": x["name"],
+                        "시장": x["market"],
+                        "현재가": f"{x['price']:,}원",
+                        "등락률": f"{x['chg']:+.1f}%",
+                        "거래대금": x["val_str"],
+                        "전일 추정대금": f"{x['prev_val_eok']:,.0f}억" if x["prev_val_eok"] > 0 else "-",
+                        "장중 방어력": f"{x['defense_score']:.0f}점",
+                        "세부 업종": x["industry"],
+                    }
+                    for x in th["stocks"]
+                ]
+                st.dataframe(pd.DataFrame(rows_th), hide_index=True, width="stretch")
+
+                if na["headlines"]:
+                    with st.expander(f"📰 '{th['leader']['name']}' 최신 뉴스 헤드라인 ({len(na['headlines'])}건) — 재료 지속성 확인"):
+                        for h in na["headlines"]:
+                            link_txt = f"[{h['title']}]({h['url']})" if h["url"] else h["title"]
+                            st.markdown(f"- `{h['tag']}` {link_txt} *({h['office']} · {h['date']})*")
+    else:
+        st.info(f"현재 거래대금 상위 30 안에 같은 업종이 {min_cnt}개 이상 모인 **상승 테마**가 없습니다.")
+
+    if bear_themes:
+        with st.expander(f"📉 하락 거래대금 쏠림 테마 ({len(bear_themes)}개 · 매수 주의)"):
+            st.caption("거래대금은 크지만 업종 전체가 하락 중인 투매·이탈 구간입니다.")
+            for th in bear_themes:
+                names_str = ", ".join(f"{x['name']}({x['chg']:+.1f}%)" for x in th["stocks"])
+                st.markdown(f"- **[{th['theme']}]** {th['count']}종목 · 평균 **{th['avg_chg']:+.1f}%** · 합계 {th['total_val_str']} — {names_str}")
+
+    # ---------------- 장전(08:40) 확인: 간밤 미국 동일 업종 마감 ----------------
+    st.markdown("### 🌅 장전(08:40) 필수 체크 · 간밤 미국 동일 업종 마감 현황")
+    st.caption("어제 고른 국내 테마와 같은 미국 섹터 ETF가 밤사이 플러스(+)로 마감했는지 확인하세요.")
+    us_sec = c_us_overnight()
+    if us_sec:
+        u_cols = st.columns(4)
+        for idx, u in enumerate(us_sec):
+            u_cols[idx % 4].metric(
+                f"{u['theme']} ({u['ticker']})",
+                f"{u['chg']:+.2f}%",
+                f"{u['desc']} · {u['date']}",
+                delta_color="normal",
             )
+    else:
+        st.caption("미국 섹터 ETF 데이터를 불러오지 못했습니다.")
+
+    # ---------------- 5단계 제외 종목 & 전체 상위 30 ----------------
+    ex_l, ex_r = st.columns(2)
+    with ex_l:
+        with st.expander(f"⛔ 5단계 자동 제외 종목 & 최종 안전 체크 ({len(sc['excluded_danger'])}종목)"):
+            if sc["excluded_danger"]:
+                for x in sc["excluded_danger"]:
+                    st.markdown(f"- **{x['name']}** (`{x['code']}`) — {', '.join(x['danger_reasons'])} · 거래대금 {x['val_str']}")
+            else:
+                st.success("상위 30개 중 관리종목·거래정지·4일 연속 급등에 해당하는 종목은 현재 없습니다.")
+            st.warning(
+                "**매수 전 HTS/MTS 최종 1초 체크**: 종목명 옆에 **`투자경고` · `투자위험` · `단기과열`(30분 단일가)** "
+                "표시가 붙어 있다면 차트도 보지 말고 즉시 제외하세요."
+            )
+
+    with ex_r:
+        with st.expander(f"📋 1단계 거래대금 상위 {len(sc['top_stocks'])}개 전체 목록"):
+            all30 = pd.DataFrame(
+                [
+                    {
+                        "순위": x["rank"],
+                        "테마": x["theme"],
+                        "종목명": x["name"],
+                        "시장": x["market"],
+                        "현재가": f"{x['price']:,}원",
+                        "등락률": f"{x['chg']:+.1f}%",
+                        "거래대금": x["val_str"],
+                        "전일 활발": "✅" if x["was_active_yesterday"] else "-",
+                        "4일 누적": f"{x['cum_4d_pct']:+.1f}%",
+                    }
+                    for x in sc["top_stocks"]
+                ]
+            )
+            st.dataframe(all30, hide_index=True, width="stretch")
+
+    # ---------------- 🔔 매일 아침 장 초반 스마트폰 자동 알림 설정 & 테스트 ----------------
+    with st.expander("🔔 매일 아침 장 초반(08:45 · 09:06) 스마트폰 자동 알림 설정 & 테스트 발송"):
+        st.markdown(
+            """
+무료 웹 페이지(Streamlit)는 브라우저를 닫아두면 스스로 푸시 알림을 보낼 수 없지만,
+저장소에 함께 구축된 **GitHub Actions 무료 클라우드 스케줄러**를 켜두면 **컴퓨터가 꺼져 있어도 평일 매일 아침 08:45(장전) · 09:06(장초반)**에 스마트폰으로 분석 결과가 자동 발송됩니다!
+"""
+        )
+        ch_pick = st.radio(
+            "알림 받을 채널 선택",
+            ["📱 ntfy.sh 무료 스마트폰 푸시 (가장 간편 · 추천)", "💬 Discord 웹훅", "✈️ Telegram 봇"],
+            horizontal=True,
+            key="alert_ch",
+        )
+        alert_title, alert_body = format_morning_alert_text(sc, us_sectors=us_sec)
+
+        if ch_pick.startswith("📱"):
+            ntfy_topic = st.text_input(
+                "나만의 ntfy 토픽 이름 (영문·숫자 조합, 남들이 모르게 고유하게 지으세요)",
+                placeholder="예: yunsu-signaldesk-9482",
+                key="alert_ntfy_topic",
+            )
+            st.caption(
+                "1) 스마트폰에 무료 **ntfy** 앱 설치 → 위 토픽 이름 구독  \n"
+                "2) 아래 **테스트 알림 보내기**로 즉시 수신 확인  \n"
+                "3) 매일 자동 수신: GitHub 저장소 `Settings → Secrets and variables → Actions → New repository secret`에서 "
+                "이름 `NTFY_TOPIC`, 값에 위 토픽 이름을 등록하면 끝!"
+            )
+            if st.button("📨 지금 내 폰으로 테스트 브리핑 보내기", type="primary", key="btn_test_ntfy"):
+                ok, msg = send_push_notification("ntfy", alert_title, alert_body, ntfy_topic=ntfy_topic)
+                (st.success if ok else st.error)(msg)
+        elif ch_pick.startswith("💬"):
+            dc_wh = st.text_input("Discord Webhook URL", type="password", key="alert_dc_wh")
+            st.caption("GitHub Secret 이름: `DISCORD_WEBHOOK` 으로 등록하면 평일 08:45 · 09:06 자동 발송됩니다.")
+            if st.button("📨 지금 Discord로 테스트 브리핑 보내기", type="primary", key="btn_test_dc"):
+                ok, msg = send_push_notification("discord", alert_title, alert_body, discord_webhook=dc_wh)
+                (st.success if ok else st.error)(msg)
+        else:
+            tc1, tc2 = st.columns(2)
+            tg_tok = tc1.text_input("Telegram Bot Token", type="password", key="alert_tg_tok")
+            tg_cid = tc2.text_input("Telegram Chat ID", key="alert_tg_cid")
+            st.caption("GitHub Secret 이름: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` 등록 시 평일 08:45 · 09:06 자동 발송됩니다.")
+            if st.button("📨 지금 Telegram으로 테스트 브리핑 보내기", type="primary", key="btn_test_tg"):
+                ok, msg = send_push_notification(
+                    "telegram", alert_title, alert_body, telegram_token=tg_tok, telegram_chat_id=tg_cid
+                )
+                (st.success if ok else st.error)(msg)
+
+        st.code(f"{alert_title}\n\n{alert_body}", language="text")
 
 
 # ============================ 화면 2: 시장 분위기 ============================
@@ -1219,6 +1693,54 @@ def render_stock_detail():
     stop_pct = (sig["stop_ref"] / last["Close"] - 1) * 100
     c4.metric(f"참고 손절가 ({sig['stop_label']})", fmt_price(sig["stop_ref"], ticker), f"{stop_pct:.1f}%", delta_color="off")
 
+    # ---------------- 52주 저점 위치 & 투자자 매수 분포 (발바닥 · 무릎 · 허리 · 어깨 · 머리) ----------------
+    m52 = analyze_52w_and_distribution(d)
+    if m52:
+        st.markdown("### 🎯 52주 가격 위치 & 투자자 매수 분포 (발바닥 ~ 머리)")
+        st.caption(
+            "최근 1년(52주) 최저·최고가 대비 현재 위치와 가격대별 거래량(Volume Profile) 기반 투자자 매수 분포를 보여줍니다. (멘토리 전략 기준)"
+        )
+        m52_l, m52_r = st.columns([1.15, 1.0])
+        with m52_l.container(border=True):
+            st.markdown(f"##### 📊 1년 가격대별 추정 투자자 매수 분포 · **{m52['zone_label']}**")
+            dist_fig = build_investor_dist_chart(m52, ticker, dark=dark_mode)
+            st.plotly_chart(dist_fig, key="investor_dist_chart", config={"displayModeBar": False, "scrollZoom": False})
+            st.caption(
+                "🟩 발바닥·무릎(저점권) · 🟨 허리(중간) · 🟧🟥 어깨·머리(고점권)  \n"
+                "※ 최근 1년 시장 전체의 가격대별 거래량을 가중해 산출한 객관적 추정 매수 분포입니다."
+            )
+
+        with m52_r.container(border=True):
+            st.markdown(f"#### {m52['mentory_badge']}")
+            st.markdown(f"**{m52['zone_label']}** — {m52['zone_desc']}")
+            st.progress(int(min(max(round(m52["pos_52w_pct"]), 0), 100)))
+            st.caption(f"52주 범위 내 현재 위치: **{m52['pos_52w_pct']:.1f}%** (0% = 52주 최저 · 100% = 52주 최고)")
+
+            mm1, mm2 = st.columns(2)
+            mm1.metric("52주 최저가", fmt_price(m52["low_52w"], ticker), f"저점 대비 {m52['from_low_pct']:+.1f}% ({m52['low_date']})", delta_color="off")
+            mm2.metric("52주 최고가", fmt_price(m52["high_52w"], ticker), f"고점 대비 {m52['from_high_pct']:+.1f}% ({m52['high_date']})", delta_color="off")
+            mm3, mm4 = st.columns(2)
+            mm3.metric("추정 수익 / 손실 투자자", f"수익 {m52['profit_holder_pct']:.0f}%", f"손실(대기 매물) {m52['loss_holder_pct']:.0f}%", delta_color="off")
+            mm4.metric("1년 추정 평균단가", fmt_price(m52["avg_cost_1y"], ticker), f"현재가 대비 {m52['avg_cost_gap_pct']:+.1f}%", delta_color="off")
+
+            st.info(m52["mentory_action"])
+            st.caption(
+                f"• 무릎 상단 기준 분할매수 참고선: **{fmt_price(m52['knee_upper'], ticker)} 이하**  \n"
+                f"• 최대 거래 매물대(가장 많이 거래된 가격): **{fmt_price(m52['poc_price'], ticker)}** (1년 거래의 {m52['poc_pct']:.1f}%)"
+            )
+            with st.expander("💰 멘토리 원금 회수 분할 매도 5단계 참고표 (+20%씩 회수 → 원금 0원화)"):
+                hs_df = pd.DataFrame(
+                    [
+                        {
+                            "단계": s["단계"],
+                            "참고 매도가 (현재가 기준)": fmt_price(s["목표가"], ticker),
+                            "누적 원금 회수율": s["누적 원금 회수율"],
+                        }
+                        for s in m52["harvest_steps"]
+                    ]
+                )
+                st.dataframe(hs_df, hide_index=True, width="stretch")
+
     st.markdown("### 투자 기간별 매수 · 매도 가격 가이드")
     p_cols = st.columns(3)
     for col, pl in zip(p_cols, sig["plans"]):
@@ -1382,6 +1904,8 @@ def _render_active_page():
         st.rerun(scope="app")
     if page == "오늘의 추천 종목":
         render_recommender()
+    elif page == "장초반 수급·대장주":
+        render_songchard()
     elif page == "시장 분위기":
         render_macro()
     elif page == "유망 테마":
