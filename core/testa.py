@@ -534,6 +534,14 @@ def scan_testa_from_histories(
     trending = sorted([x for x in matched if x["status"] == "TRENDING"], key=lambda x: (-x["val_won"], -x["vol_ratio"]))
     return {
         "ok": True,
+        "market_scope": "US" if only_us else "ALL",
+        "session": {
+            "phase": "US_LIVE",
+            "badge": "🇺🇸 미국 정규장 추세 확인 · 테스타 5·25·75 정배열 스캔",
+            "guide": "미국 주요 종목 중 거래대금이 몰린 5·25·75 정배열 우상향 종목의 5일선 양봉 돌파 타점입니다.",
+            "time_str": dt.datetime.now(KST).strftime("%Y-%m-%d %H:%M KST"),
+        },
+        "min_eok": 0,
         "scanned_count": scanned,
         "buy_now": buy_now,
         "pullback_wait": pullback_wait,
@@ -541,37 +549,85 @@ def scan_testa_from_histories(
     }
 
 
-def format_testa_alert_text(scan: dict, account_krw: float = 10_000_000, risk_budget_pct: float = 2.0) -> tuple[str, str]:
-    """스마트폰 푸시 알림(ntfy / Discord / Telegram)용 테스타 이평선 매수 타점 브리핑 텍스트 생성."""
-    sess = scan["session"]
+def scan_testa_us_live() -> dict:
+    """GitHub Actions / 실시간 알림용: 미국 주요 종목 6개월 일봉 + 실시간 1분봉 결합 테스타 스캔."""
+    from .data import (US_STOCKS, apply_live_bar, fetch_ohlcv_batch,
+                       fetch_us_realtime_batch, theme_of)
+
+    targets = [
+        (nm, tk, theme_of(tk))
+        for nm, tk in US_STOCKS.items()
+        if theme_of(tk) != "미국 지수 · 숏/인버스 ETF"
+    ]
+    tks = [tk for _, tk, _ in targets]
+    batch = fetch_ohlcv_batch(tks, period="6mo", interval="1d")
+    live_map = fetch_us_realtime_batch(tks)
+
+    base_map: dict[str, tuple[str, str, pd.DataFrame]] = {}
+    for nm, tk, th in targets:
+        df = batch.get(tk)
+        if df is None or len(df) < 82:
+            continue
+        q = live_map.get(tk)
+        if q:
+            df = apply_live_bar(df, q, tz_hours=-5)
+        base_map[tk] = (nm, th, df)
+
+    return scan_testa_from_histories(base_map, only_us=True)
+
+
+def format_testa_alert_text(
+    scan: dict,
+    account_krw: float = 10_000_000,
+    risk_budget_pct: float = 2.0,
+    is_us: bool | None = None,
+) -> tuple[str, str]:
+    """스마트폰 푸시 알림(ntfy / Discord / Telegram)용 국장·미장 테스타 이평선 매수 타점 브리핑 생성."""
+    if is_us is None:
+        is_us = scan.get("market_scope") == "US"
+    sess = scan.get("session") or get_testa_session_info()
     buys = scan.get("buy_now", [])
     waits = scan.get("pullback_wait", [])
 
+    mkt_tag = "🇺🇸 미장" if is_us else "🇰🇷 국장"
     if buys:
-        title = f"[SignalDesk 테스타 매수타점 {len(buys)}종목] {sess['time_str']}"
+        title = f"[SignalDesk {mkt_tag} 테스타 타점 {len(buys)}종목] {sess['time_str']}"
     else:
-        title = f"[SignalDesk 테스타 이평선 점검] {sess['time_str']}"
+        title = f"[SignalDesk {mkt_tag} 테스타 이평선 점검] {sess['time_str']}"
+
+    def _fp(v: float) -> str:
+        return f"${v:,.2f}" if is_us else f"{v:,.0f}원"
+
+    if is_us:
+        scan_desc = f"• 스캔: 미국 주요 종목 {scan['scanned_count']}개 (5>25>75 정배열 우상향)"
+    else:
+        scan_desc = f"• 스캔: 국내 거래대금 상위 {scan['scanned_count']}종목 (기준 {scan.get('min_eok', 300):,}억+ · 5>25>75 정배열 우상향)"
 
     lines = [
         f"📌 {sess['badge']}",
-        f"• 스캔: 국내 거래대금 상위 {scan['scanned_count']}종목 (기준 {scan['min_eok']:,}억+ · 5>25>75 정배열 우상향)",
+        scan_desc,
         "",
     ]
 
     if buys:
         lines.append(f"🟢 지금 매수 타점 ({len(buys)}종목 · 5일선 이탈 후 양봉 재돌파):")
         for x in buys[:5]:
-            ps = calc_position_size(account_krw, risk_budget_pct, x["entry_price"], x["risk_pct"])
-            half_txt = f" | 절반정리 {x['half_target']:,.0f}원" if x.get("half_target") else ""
+            half_txt = f" | 절반정리 {_fp(x['half_target'])}" if x.get("half_target") else ""
             lines.append(
-                f"  • {x['name']} ({x['code']}) {x['price']:,.0f}원 ({x['chg']:+.1f}% · 대금 {x['val_str']} · 거래량 {x['vol_ratio']:.1f}배)"
+                f"  • {x['name']} ({x['code']}) {_fp(x['price'])} ({x['chg']:+.1f}% · 대금 {x['val_str']} · 거래량 {x['vol_ratio']:.1f}배)"
             )
             lines.append(
-                f"    손절 {x['stop_price']:,.0f}원 (-{x['risk_pct']:.1f}%) | 3:1목표 {x['target_3r']:,.0f}원 (+{x['target_3r_pct']:.1f}%){half_txt}"
+                f"    손절 {_fp(x['stop_price'])} (-{x['risk_pct']:.1f}%) | 3:1목표 {_fp(x['target_3r'])} (+{x['target_3r_pct']:.1f}%){half_txt}"
             )
-            lines.append(
-                f"    본전이동(+1R) {x['breakeven_1r']:,.0f}원 | 1천만(2%룰) 권장매수 약 {ps['buy_amount']/10000:,.0f}만원"
-            )
+            if is_us:
+                lines.append(
+                    f"    본전이동(+1R) {_fp(x['breakeven_1r'])} | 2%룰 권장비중 약 {min(risk_budget_pct / max(x['risk_pct'], 0.5) * 100, 100):.0f}%"
+                )
+            else:
+                ps = calc_position_size(account_krw, risk_budget_pct, x["entry_price"], x["risk_pct"])
+                lines.append(
+                    f"    본전이동(+1R) {_fp(x['breakeven_1r'])} | 1천만(2%룰) 권장매수 약 {ps['buy_amount']/10000:,.0f}만원"
+                )
     else:
         lines.append("⚪ 현재 조건을 정확히 충족한 즉시 매수 타점(5일선 이탈 후 양봉 재돌파)은 없습니다.")
 
@@ -579,9 +635,9 @@ def format_testa_alert_text(scan: dict, account_krw: float = 10_000_000, risk_bu
         lines.append("")
         lines.append(f"🟡 눌림 · 양봉 돌파 대기 ({len(waits)}종목):")
         for x in waits[:5]:
-            tag = "음봉→다음양봉대기" if (x["price"] >= x["sma5"] and not x["is_bull_candle"]) else f"돌파기준(5일선) {x['sma5']:,.0f}원"
+            tag = "음봉→다음양봉대기" if (x["price"] >= x["sma5"] and not x["is_bull_candle"]) else f"돌파기준(5일선) {_fp(x['sma5'])}"
             lines.append(
-                f"  • {x['name']} ({x['code']}) {x['price']:,.0f}원 ({x['chg']:+.1f}% · 대금 {x['val_str']}) | {tag}"
+                f"  • {x['name']} ({x['code']}) {_fp(x['price'])} ({x['chg']:+.1f}% · 대금 {x['val_str']}) | {tag}"
             )
 
     lines.append("")
