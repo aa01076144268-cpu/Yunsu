@@ -1,14 +1,23 @@
-name: Testa Triple MA Alert (KST 09:20, 13:30, 15:10)
+name: Testa Triple MA Alert (KR 09:30 & US 00:00 KST)
 
 on:
   schedule:
-    # UTC 00:20 (월~금) = KST 09:20 (장 초반 거래대금 유입 + 5일선 양봉 돌파 점검)
-    - cron: "20 0 * * 1-5"
-    # UTC 04:30 (월~금) = KST 13:30 (오후장 수급 집중 정배열 중간 점검)
-    - cron: "30 4 * * 1-5"
-    # UTC 06:10 (월~금) = KST 15:10 (장 마감 20분 전 양봉 종가 매수 확정 골든타임!)
-    - cron: "10 6 * * 1-5"
+    # UTC 00:30 (월~금) = KST 09:30 (🇰🇷 국장 개장 30분 후 추세·거래대금 확인)
+    - cron: "30 0 * * 1-5"
+    # UTC 15:00 (월~금) = KST 00:00 (🇺🇸 미장 개장 후 추세 확인 — 겨울 30분 후 / 여름 1시간30분 후)
+    - cron: "0 15 * * 1-5"
   workflow_dispatch:
+    inputs:
+      market:
+        description: "스캔 시장 (auto / kr / us / both)"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - kr
+          - us
+          - both
 
 jobs:
   send-testa-alert:
@@ -23,10 +32,11 @@ jobs:
           python-version: "3.11"
 
       - name: Install lightweight dependencies
-        run: pip install pandas numpy
+        run: pip install yfinance curl_cffi certifi pandas numpy
 
       - name: Run Testa Triple MA Scan & Push Alert
         env:
+          ALERT_MARKET: ${{ github.event.inputs.market || 'auto' }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
