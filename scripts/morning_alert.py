@@ -1,4 +1,7 @@
-"""평일 아침 장전(08:45 KST) · 장초반(09:06 KST) 송차드 수급·대장주 자동 알림 스크립트."""
+"""평일 장중·종가 전(09:20 · 13:30 · 15:10 KST) 테스타 트리플 이평선(5·25·75) 정배열 매수 타점 자동 알림 스크립트.
+
+GitHub Actions에서 실행하며 기존 등록된 비밀키(NTFY_TOPIC / DISCORD_WEBHOOK / TELEGRAM_*)를 그대로 사용합니다.
+"""
 from __future__ import annotations
 
 import os
@@ -8,18 +11,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from core.songchard import (
-    fetch_overnight_us_sectors,
-    format_morning_alert_text,
-    run_songchard_scan,
+from core.testa import (
+    format_testa_alert_text,
+    scan_testa_kr,
     send_push_notification,
 )
 
 
 def main() -> int:
-    scan = run_songchard_scan()
-    us_sectors = fetch_overnight_us_sectors()
-    title, body = format_morning_alert_text(scan, us_sectors=us_sectors)
+    scan = scan_testa_kr(pool_limit=80)
+    title, body = format_testa_alert_text(scan)
     print(title)
     print("=" * 60)
     print(body)
