@@ -23,9 +23,9 @@ from core.mentory import (US_TOP10_TICKERS, analyze_52w_and_distribution,
                           build_mentory_watchlist)
 from core.scanner import fetch_base_histories, scan_with_realtime
 from core.signals import evaluate_daily_signals
-from core.songchard import (fetch_overnight_us_sectors,
-                            format_morning_alert_text, run_songchard_scan,
-                            send_push_notification)
+from core.testa import (calc_position_size, format_testa_alert_text,
+                        get_testa_session_info, scan_testa_from_histories,
+                        scan_testa_kr, send_push_notification)
 
 st.set_page_config(
     page_title="SignalDesk · 주식 추세 · 매매 타이밍 분석",
@@ -203,13 +203,14 @@ def c_scan(scope: str, extra_tuple: tuple[str, ...], macro_score_key: int):
 
 
 @st.cache_data(ttl=25, show_spinner=False)
-def c_songchard(min_eok: int, min_cnt: int):
-    return run_songchard_scan(min_value_eok=min_eok, min_theme_count=min_cnt)
+def c_testa_kr(min_eok: int, pool_limit: int):
+    return scan_testa_kr(min_value_eok=min_eok, pool_limit=pool_limit)
 
 
-@st.cache_data(ttl=600, show_spinner=False)
-def c_us_overnight():
-    return fetch_overnight_us_sectors()
+@st.cache_data(ttl=45, show_spinner=False)
+def c_testa_us(extra_tuple: tuple[str, ...]):
+    base = c_base_histories("해외", extra_tuple)
+    return scan_testa_from_histories(base, only_us=True)
 
 
 @st.cache_data(ttl=45, show_spinner=False)
@@ -578,13 +579,111 @@ def build_investor_dist_chart(m52: dict, tk: str, dark: bool = False):
     return fig
 
 
+def build_testa_mini_chart(item: dict, dark: bool = False):
+    """테스타 트리플 이평선(5·25·75) + 직전저점 손절 + 절반저항 + 3:1 목표 캔들 차트."""
+    df = item["mini_df"]
+    tk = item["ticker"]
+    kr = item["is_kr"]
+    n = len(df)
+    x = np.arange(n)
+    labels = [t.strftime("%m.%d") for t in df.index]
+
+    bg = "#0d1117" if dark else "#ffffff"
+    text_c = "#e6edf3" if dark else "#191f28"
+    tick_c = "#8b949e" if dark else "#6b7684"
+    grid_c = "rgba(255,255,255,0.07)" if dark else "rgba(0,0,0,0.05)"
+
+    fig = go.Figure()
+    fig.add_trace(
+        go.Candlestick(
+            x=x,
+            open=df["Open"],
+            high=df["High"],
+            low=df["Low"],
+            close=df["Close"],
+            name="일봉",
+            increasing_line_color=UP,
+            decreasing_line_color=DOWN,
+            increasing_fillcolor=UP,
+            decreasing_fillcolor=DOWN,
+        )
+    )
+    for col, nm, clr, wd in (
+        ("SMA5", "5일선", "#ef4444", 1.8),
+        ("SMA25", "25일선", "#f59e0b", 1.8),
+        ("SMA75", "75일선", "#3b82f6", 2.0),
+    ):
+        fig.add_trace(
+            go.Scatter(x=x, y=df[col], mode="lines", name=nm, line=dict(color=clr, width=wd))
+        )
+
+    fig.add_hline(
+        y=item["stop_price"],
+        line_dash="dot",
+        line_color="#ef4444",
+        line_width=1.4,
+        annotation_text=f"손절(직전저점) {fmt_price(item['stop_price'], tk)} (-{item['risk_pct']:.1f}%)",
+        annotation_position="bottom left",
+        annotation_font=dict(size=10, color="#ef4444"),
+    )
+    fig.add_hline(
+        y=item["target_3r"],
+        line_dash="dash",
+        line_color="#10b981",
+        line_width=1.4,
+        annotation_text=f"3:1 목표 {fmt_price(item['target_3r'], tk)} (+{item['target_3r_pct']:.1f}%)",
+        annotation_position="top left",
+        annotation_font=dict(size=10, color="#10b981"),
+    )
+    if item.get("half_target"):
+        fig.add_hline(
+            y=item["half_target"],
+            line_dash="dashdot",
+            line_color="#a855f7",
+            line_width=1.2,
+            annotation_text=f"절반 정리 저항 {fmt_price(item['half_target'], tk)}",
+            annotation_position="top right",
+            annotation_font=dict(size=10, color="#a855f7"),
+        )
+
+    k = min(6, n)
+    tickvals = np.linspace(0, n - 1, k).astype(int) if n > 1 else [0]
+    fig.update_xaxes(
+        tickvals=tickvals,
+        ticktext=[labels[i] for i in tickvals],
+        showgrid=False,
+        fixedrange=True,
+        tickfont=dict(size=10, color=tick_c),
+    )
+    fig.update_yaxes(
+        side="right",
+        fixedrange=True,
+        gridcolor=grid_c,
+        tickformat=",.0f" if kr else ",.2f",
+        tickprefix="" if kr else "$",
+        ticksuffix="원" if kr else "",
+        tickfont=dict(size=10, color=tick_c),
+    )
+    fig.update_layout(
+        height=320,
+        plot_bgcolor=bg,
+        paper_bgcolor=bg,
+        font=dict(color=text_c),
+        dragmode=False,
+        xaxis_rangeslider_visible=False,
+        margin=dict(l=6, r=8, t=24, b=8),
+        legend=dict(orientation="h", y=1.10, x=0, font=dict(size=10, color=tick_c)),
+    )
+    return fig
+
+
 # ============================ 상태 초기화 ============================
 QUICK_OPTS = ["선택하세요"] + [f"KR · {k}" for k in KR_STOCKS] + [f"US · {k}" for k in US_STOCKS]
 
-PAGES = ["오늘의 추천 종목", "장초반 수급·대장주", "유망 테마", "시장 분위기", "종목 상세 분석"]
+PAGES = ["오늘의 추천 종목", "테스타 이평선 매매", "유망 테마", "시장 분위기", "종목 상세 분석"]
 PAGE_SHORT = {
     "오늘의 추천 종목": "추천 종목",
-    "장초반 수급·대장주": "장초반 대장주",
+    "테스타 이평선 매매": "이평선 매매",
     "유망 테마": "유망 테마",
     "시장 분위기": "시장 분위기",
     "종목 상세 분석": "종목 분석",
@@ -630,9 +729,9 @@ with st.sidebar:
         period = PERIOD_OPTIONS[period_label]
         show_bg = st.toggle("차트에 상승·하락 구간 색 표시", value=True)
         st.caption("종목 검색은 메인 화면 상단 검색창과 주요 종목 목록에서 바로 이용할 수 있습니다.")
-    elif page == "장초반 수급·대장주":
-        st.caption("송차드 5단계 전략: 코스피·코스닥 통합 거래대금 상위 30 → 3종목 이상 테마 묶기 → 뉴스 재료 → 대장주 → 위험 종목 제외")
-        st.caption("장 초반(09:00~09:30)에는 상단 '⚡ 30초 자동갱신'을 켜두시면 수급 지속 여부를 실시간으로 확인하실 수 있습니다.")
+    elif page == "테스타 이평선 매매":
+        st.caption("테스타 트리플 이평선(5·25·75): 거래대금이 몰린 정배열 우상향 종목 중 5일선 아래 눌림 후 '양봉' 재돌파 타점만 자동 포착합니다.")
+        st.caption("장 마감 전(14:50~15:30)이나 장중에 상단 '⚡ 30초 자동갱신'을 켜두면 실시간 타점을 추적할 수 있습니다.")
     elif page == "시장 분위기":
         st.caption("코스피·코스닥·나스닥, 금리, 공포지수(VIX), 환율, 금·유가 흐름을 쉽게 정리해 드립니다.")
     else:
@@ -655,7 +754,7 @@ with st.sidebar:
     st.divider()
     st.caption(
         f"• 분석 대상: 국내 {len(KR_STOCKS)}개 · 해외 {len(US_STOCKS)}개 (ETF 포함)\n"
-        "• 장초반 대장주: 코스피+코스닥 전체 실시간 거래대금 상위\n"
+        "• 이평선 매매: 코스피+코스닥 실시간 거래대금 상위 80종목 스캔\n"
         "• 미국 시세: 1분봉 실시간 (프리·정규·애프터)\n\n"
         "본 서비스는 투자 참고용 분석 도구이며, 모든 투자 판단과 책임은 본인에게 있습니다."
     )
@@ -687,8 +786,8 @@ if bar_r.button("🔄 갱신", key="global_refresh", width="stretch"):
     c_scan.clear()
     c_load.clear()
     c_load_tf.clear()
-    c_songchard.clear()
-    c_us_overnight.clear()
+    c_testa_kr.clear()
+    c_testa_us.clear()
     c_mentory_watch.clear()
     st.rerun()
 
@@ -1006,222 +1105,257 @@ def render_recommender():
                 )
 
 
-# ============================ 화면 1-B: 장초반 수급·대장주 (송차드 전략) ============================
-def render_songchard():
+# ============================ 화면 1-B: 테스타 이평선 매매 (5·25·75 정배열 거래대금 스캐너) ============================
+def _render_testa_cards(items: list[dict], account_krw: float, risk_pct_budget: float, prefix: str):
+    for idx_i, x in enumerate(items):
+        ps = calc_position_size(account_krw, risk_pct_budget, x["entry_price"], x["risk_pct"])
+        with st.container(border=True):
+            top_l, top_m, top_r = st.columns([2.2, 1.5, 1.3])
+            top_l.markdown(f"#### {x['market']} {x['name']}  `{x['code']}`")
+            top_l.markdown(f"**{x['status_label']}**")
+            top_m.metric("거래대금 / 거래량", x["val_str"], f"20일 평균 대비 {x['vol_ratio']:.1f}배", delta_color="off")
+            top_r.metric("현재가", fmt_price(x["price"], x["ticker"]), f"{x['chg']:+.1f}%")
+
+            st.caption(x["signal_note"])
+
+            g1, g2, g3, g4 = st.columns(4)
+            g1.metric("기준 진입가 (양봉 종가)", fmt_price(x["entry_price"], x["ticker"]), f"5일선 {fmt_price(x['sma5'], x['ticker'])}", delta_color="off")
+            g2.metric("손절가 (직전 저점)", fmt_price(x["stop_price"], x["ticker"]), f"-{x['risk_pct']:.1f}% (1R)", delta_color="off")
+            g3.metric("고정 목표가 (손익비 3:1)", fmt_price(x["target_3r"], x["ticker"]), f"+{x['target_3r_pct']:.1f}% (+3R)", delta_color="off")
+            if x["is_kr"]:
+                g4.metric(
+                    f"권장 매수금 ({risk_pct_budget:.1f}%룰)",
+                    f"{ps['buy_amount']/10000:,.0f}만 원",
+                    f"약 {ps['shares']:,}주 · 비중 {ps['weight_pct']:.0f}%",
+                    delta_color="off",
+                )
+            else:
+                g4.metric("본전 이동가 (추적손절)", fmt_price(x["breakeven_1r"], x["ticker"]), f"+{x['breakeven_1r_pct']:.1f}% (+1R)", delta_color="off")
+
+            extra_parts = [f"📌 **추적 손절 본전 이동(+1R)**: {fmt_price(x['breakeven_1r'], x['ticker'])} (+{x['breakeven_1r_pct']:.1f}%)"]
+            if x.get("half_target"):
+                extra_parts.append(
+                    f"⚖️ **앞선 저항대 절반 정리**: {fmt_price(x['half_target'], x['ticker'])} (+{x['half_target_pct']:.1f}%)"
+                )
+            extra_parts.append(f"이평선 배열: 5일 {fmt_price(x['sma5'], x['ticker'])} > 25일 {fmt_price(x['sma25'], x['ticker'])} > 75일 {fmt_price(x['sma75'], x['ticker'])}")
+            st.caption("  ·  ".join(extra_parts))
+
+            b1, b2 = st.columns([1.4, 1.0])
+            with b1.expander(f"📊 {x['name']} 5·25·75 이평선 타점 차트 보기"):
+                mfig = build_testa_mini_chart(x, dark=dark_mode)
+                st.plotly_chart(mfig, key=f"tmini_{prefix}_{x['ticker']}_{idx_i}", config={"displayModeBar": False, "scrollZoom": False})
+            b2.button(
+                f"{x['name']} 전체 차트 · 상세 분석",
+                key=f"go_testa_{prefix}_{x['ticker']}_{idx_i}",
+                on_click=jump_to_stock,
+                args=(x["name"], x["ticker"]),
+                width="stretch",
+            )
+
+
+def render_testa_ma():
     h1, h2 = st.columns([3.5, 1])
-    h1.subheader("⚡ 장초반 수급 · 테마 대장주 (송차드 5단계 전략)")
+    h1.subheader("📈 테스타 이평선 매매 (5 · 25 · 75 정배열 거래대금 스캐너)")
     h1.caption(
-        "국내 코스피·코스닥 통합 거래대금 상위 30 → 같은 업종 3종목+ 묶기 → 뉴스 재료 확인 → 대장주 선별 → 위험 종목 제외까지 10분 루틴을 자동화했습니다."
+        "돈(거래대금)이 몰리는 정배열(5 > 25 > 75 · 세 선 우상향) 종목 중, 5일선 아래로 쉬었다가 다시 '양봉'으로 재돌파하는 정확한 테스타 매수 타점을 자동 포착합니다."
     )
     if h2.button("실시간 다시 스캔", type="primary", width="stretch"):
-        c_songchard.clear()
-        c_us_overnight.clear()
+        c_testa_kr.clear()
+        c_testa_us.clear()
 
-    from core.songchard import get_morning_phase_info
-
-    ph = get_morning_phase_info()
-    if ph["phase"] == "OPEN_GOLDEN":
-        st.error(f"### {ph['badge']}  ({ph['time_str']})\n{ph['guide']}  \n💡 상단 **⚡ 30초 자동갱신**을 켜두시면 장 초반 거래대금 유입 변화를 실시간 추적합니다.")
-    elif ph["phase"] == "PREOPEN":
-        st.warning(f"### {ph['badge']}  ({ph['time_str']})\n{ph['guide']}")
+    sess = get_testa_session_info()
+    if sess["phase"] == "CLOSE_GOLDEN":
+        st.error(f"### {sess['badge']}  ({sess['time_str']})\n{sess['guide']}  \n💡 상단 **⚡ 30초 자동갱신**을 켜두면 마감 전 양봉 유지 여부를 실시간으로 확인할 수 있습니다.")
+    elif sess["phase"] == "MORNING":
+        st.warning(f"### {sess['badge']}  ({sess['time_str']})\n{sess['guide']}")
     else:
-        st.info(f"### {ph['badge']}  ({ph['time_str']})\n{ph['guide']}")
+        st.info(f"### {sess['badge']}  ({sess['time_str']})\n{sess['guide']}")
 
-    # 1단계 필터 옵션 (시간대별 권장 거래대금 자동 적용, 직접 조절 가능)
-    fc1, fc2, fc3 = st.columns([1.4, 1.2, 2.0])
-    min_eok = fc1.number_input(
-        "최소 거래대금 (억 원)",
-        min_value=50,
-        max_value=5000,
-        value=int(ph["recommended_min_eok"]),
-        step=50,
-        help="장 마감 후 기본 1,000억 원 / 장 초반(09:00~09:30)에는 경과 시간에 맞춰 자동 낮춤",
+    # 스캔 조건 + 테스타 2% 자금관리 계산기 바
+    with st.container(border=True):
+        c1, c2, c3, c4 = st.columns([1.4, 1.1, 1.3, 1.1])
+        mkt_pick = c1.radio(
+            "스캔 시장",
+            ["🇰🇷 국내 거래대금 상위", "🇺🇸 미국 주요 종목"],
+            index=0,
+            horizontal=True,
+            key="testa_mkt",
+        )
+        min_eok = c2.number_input(
+            "최소 거래대금 (억)",
+            min_value=30,
+            max_value=5000,
+            value=int(sess["recommended_min_eok"]),
+            step=50,
+            disabled=(not mkt_pick.startswith("🇰🇷")),
+            help="국내 코스피+코스닥 통합 거래대금 상위 80종목 중 이 기준 이상만 분석",
+        )
+        acct_man = c3.number_input(
+            "내 투자 계좌 금액 (만 원)",
+            min_value=100,
+            max_value=500000,
+            value=1000,
+            step=100,
+            help="테스타 2% 자금관리 공식에 따라 종목별 손절 거리에 맞는 적정 매수 금액을 자동 계산합니다.",
+        )
+        risk_budget = c4.number_input(
+            "1회 허용 손실 (%)",
+            min_value=0.5,
+            max_value=5.0,
+            value=2.0,
+            step=0.5,
+            help="테스타 예시: 1,000만 원 계좌에서 2%(20만 원)로 손실을 고정",
+        )
+
+    account_krw = float(acct_man) * 10000.0
+    max_loss_man = account_krw * (risk_budget / 100.0) / 10000.0
+    st.caption(
+        f"💰 **자금관리 기준 적용 중**: 계좌 {acct_man:,}만 원 · 1회 최대 손실 **{max_loss_man:,.1f}만 원 ({risk_budget:.1f}%)**  |  "
+        f"자동 차단 중: **5일선 위 음봉(함정 ①) · 최근 75일선 종가 이탈(함정 ②) · 75일선 하락 · ETF/스팩/우선주/관리종목**"
     )
-    min_cnt = fc2.slider("테마 최소 종목 수", 2, 5, 3, help="송차드 기본 기준: 상위 30개 중 같은 업종 3개 이상")
-    fc3.caption(
-        "자동 제외 적용 중: **ETF · ETN · 스팩(SPAC) · 우선주 · 관리종목 · 거래정지 · 4일 연속 급등주**  \n"
-        "코스피 + 코스닥을 합쳐 시장 전체의 자금 쏠림을 한눈에 봅니다."
-    )
 
-    with st.spinner("코스피·코스닥 실시간 거래대금 상위 30과 업종·뉴스를 분석하는 중..."):
-        sc = c_songchard(int(min_eok), int(min_cnt))
-
-    if not sc.get("ok"):
-        st.warning(sc.get("note") or "거래대금 상위 종목을 불러오지 못했습니다.")
-        return
-
-    bull_themes = [t for t in sc["themes"] if t["is_bull"]]
-    bear_themes = [t for t in sc["themes"] if not t["is_bull"]]
-    cands = sc["final_candidates"]
+    if mkt_pick.startswith("🇰🇷"):
+        with st.spinner("국내 코스피·코스닥 실시간 거래대금 상위 80종목의 5·25·75 이평선을 분석하는 중..."):
+            sc = c_testa_kr(int(min_eok), 80)
+        if not sc.get("ok"):
+            st.warning(sc.get("note") or "거래대금 상위 종목을 불러오지 못했습니다.")
+            return
+        buys = sc["buy_now"]
+        waits = sc["pullback_wait"]
+        trends = sc["trending"]
+        scanned_n = sc["scanned_count"]
+    else:
+        extra_list = tuple(x.strip() for x in st.session_state.get("extra_txt", "").split(",") if x.strip())
+        with st.spinner("미국 주요 종목의 5·25·75 이평선을 분석하는 중..."):
+            sc_us = c_testa_us(extra_list)
+        buys = sc_us["buy_now"]
+        waits = sc_us["pullback_wait"]
+        trends = sc_us["trending"]
+        scanned_n = sc_us["scanned_count"]
+        sc = None
 
     k1, k2, k3, k4 = st.columns(4)
-    k1.metric("1단계 통과 (상위 30)", f"{len(sc['top_stocks'])}종목", f"ETF·스팩 등 {sc['excluded_step1_count']}개 제외", delta_color="off")
-    k2.metric("2단계 상승 테마", f"{len(bull_themes)}개 테마", f"하락 쏠림 {len(bear_themes)}개 구분", delta_color="off")
-    k3.metric("🎯 최종 압축 후보", f"{len(cands)}종목", "대장주 · 예외적 2등주", delta_color="off")
-    k4.metric("⛔ 5단계 자동 제외", f"{len(sc['excluded_danger'])}종목", "관리·정지·연속급등", delta_color="off")
+    k1.metric("스캔한 활성 종목", f"{scanned_n}종목", f"갱신 {now_kst_str()}", delta_color="off")
+    k2.metric("🟢 즉시 매수 타점", f"{len(buys)}종목", "5일선 이탈→양봉 재돌파", delta_color="off")
+    k3.metric("🟡 눌림 · 양봉 대기", f"{len(waits)}종목", "내일 양봉 돌파 시 진입", delta_color="off")
+    k4.metric("🔵 정배열 상승 중", f"{len(trends)}종목", "추격 금지 · 눌림 대기", delta_color="off")
 
-    # ---------------- 최종 압축 후보 3~4종목 ----------------
-    st.markdown("### 🎯 최종 압축 후보 (3~4종목 · 대장주 중심)")
-    if not cands:
-        st.warning(
-            "**오늘은 기준을 통과한 상승 테마 대장주 후보가 없습니다.**  \n"
-            "송차드 원칙: *'확인이 안 되면 안 산다. 후보가 하나도 안 남는 날은 매매를 쉬는 날입니다.'*"
+    # ---------------- 1. 즉시 매수 타점 (BUY_NOW) ----------------
+    st.markdown("### 🟢 지금 매수 타점 (정배열 + 5일선 이탈 후 양봉 재돌파)")
+    if not buys:
+        st.info(
+            "현재 **5·25·75 정배열 우상향 + 5일선 아래 마감 후 양봉 재돌파** 조건을 모두 충족한 종목이 없습니다.  \n"
+            "아래 **🟡 눌림 대기 종목**을 관심목록에 두고 5일선 위로 양봉 마감할 때를 기다리세요."
         )
     else:
-        cols = st.columns(min(len(cands), 4))
-        for col, c in zip(cols, cands):
-            with col.container(border=True):
-                st.markdown(f"**{c['role']}**")
-                tl, tr = st.columns([1.8, 1.4])
-                tl.markdown(f"#### {c['name']}\n`{c['code']}` · {c['market']} · **{c['theme']}**")
-                tr.metric("현재가", f"{c['price']:,}원", f"{c['chg']:+.1f}%", label_visibility="collapsed")
-                st.markdown(f"거래대금 **{c['val_str']}** (순위 {c['rank']}위) · 방어력 **{c['defense_score']:.0f}점**")
-                st.caption(f"{c['theme_badge']}  \n{c['news_badge']}")
-                st.button(
-                    f"{c['name']} 차트 · 상세 분석",
-                    key=f"go_sc_{c['code']}",
-                    on_click=jump_to_stock,
-                    args=(c["name"], c["ticker"]),
-                    width="stretch",
-                )
+        _render_testa_cards(buys[:8], account_krw, float(risk_budget), "buy")
 
-    # ---------------- 2~4단계: 테마별 상세 + 뉴스 재료 + 대장주 ----------------
-    st.markdown("### 🔥 2~4단계 · 돈이 몰린 테마별 대장주 & 뉴스 재료 확인")
-    if bull_themes:
-        for th in bull_themes:
-            with st.container(border=True):
-                th_l, th_r = st.columns([2.6, 1.4])
-                th_l.markdown(f"#### 🔥 [{th['theme']}]  ({th['count']}종목 · 평균 **{th['avg_chg']:+.1f}%** · 합계 **{th['total_val_str']}**)")
-                th_l.markdown(f"**{th['cont_badge']}**")
-                na = th["news_analysis"]
-                th_r.markdown(f"**3단계 재료 진단**  \n{na['badge']}")
-                st.caption(na["note"])
+    # ---------------- 2. 눌림 대기 · 양봉 돌파 임박 (PULLBACK_WAIT) ----------------
+    st.markdown("### 🟡 눌림 · 양봉 돌파 대기 종목 (곧 매수 타점 임박)")
+    st.caption("5·25·75 정배열과 75일선 지지를 유지한 채 5일선 아래에서 쉬거나(또는 5일선 위 음봉 마감 상태), 다음 양봉 돌파를 앞둔 종목입니다.")
+    if not waits:
+        st.caption("현재 눌림 대기 중인 정배열 거래대금 상위 종목이 없습니다.")
+    else:
+        w_rows = []
+        for x in waits:
+            ps = calc_position_size(account_krw, float(risk_budget), x["entry_price"], x["risk_pct"])
+            w_rows.append(
+                {
+                    "종목명": f"{x['market']} {x['name']}",
+                    "상태": "음봉→다음양봉대기" if (x["price"] >= x["sma5"] and not x["is_bull_candle"]) else "5일선 아래 눌림",
+                    "현재가": fmt_price(x["price"], x["ticker"]),
+                    "등락률": f"{x['chg']:+.1f}%",
+                    "거래대금": x["val_str"],
+                    "돌파 기준(5일선)": fmt_price(x["sma5"], x["ticker"]),
+                    "예상 손절(직전저점)": f"{fmt_price(x['stop_price'], x['ticker'])} (-{x['risk_pct']:.1f}%)",
+                    "3:1 목표가": f"{fmt_price(x['target_3r'], x['ticker'])} (+{x['target_3r_pct']:.1f}%)",
+                    "권장 매수금": f"{ps['buy_amount']/10000:,.0f}만 원" if x["is_kr"] else "-",
+                }
+            )
+        st.dataframe(pd.DataFrame(w_rows), hide_index=True, width="stretch")
 
-                # 대장주 중심 종목표
-                rows_th = [
+        # 빠른 차트 이동 버튼 (상위 8개)
+        w_cols = st.columns(min(len(waits), 4))
+        for idx_w, x in enumerate(waits[:8]):
+            w_cols[idx_w % len(w_cols)].button(
+                f"🟡 {x['name']} 차트 보기",
+                key=f"go_tw_{x['ticker']}_{idx_w}",
+                on_click=jump_to_stock,
+                args=(x["name"], x["ticker"]),
+                width="stretch",
+            )
+
+    # ---------------- 3. 정배열 상승 중 (TRENDING) & 전략 규칙 ----------------
+    c_l, c_r = st.columns(2)
+    with c_l:
+        with st.expander(f"🔵 거래대금 정배열 상승 진행 중 ({len(trends)}종목 · 추격 금지, 눌림 대기)"):
+            if trends:
+                t_rows = [
                     {
-                        "역할": x["role"],
-                        "종목명": x["name"],
-                        "시장": x["market"],
-                        "현재가": f"{x['price']:,}원",
+                        "종목명": f"{x['market']} {x['name']}",
+                        "현재가": fmt_price(x["price"], x["ticker"]),
                         "등락률": f"{x['chg']:+.1f}%",
                         "거래대금": x["val_str"],
-                        "전일 추정대금": f"{x['prev_val_eok']:,.0f}억" if x["prev_val_eok"] > 0 else "-",
-                        "장중 방어력": f"{x['defense_score']:.0f}점",
-                        "세부 업종": x["industry"],
+                        "거래량 배수": f"{x['vol_ratio']:.1f}배",
+                        "5일선": fmt_price(x["sma5"], x["ticker"]),
+                        "25일선 이격": f"{x['dist_ma25']:+.1f}%",
                     }
-                    for x in th["stocks"]
+                    for x in trends
                 ]
-                st.dataframe(pd.DataFrame(rows_th), hide_index=True, width="stretch")
-
-                if na["headlines"]:
-                    with st.expander(f"📰 '{th['leader']['name']}' 최신 뉴스 헤드라인 ({len(na['headlines'])}건) — 재료 지속성 확인"):
-                        for h in na["headlines"]:
-                            link_txt = f"[{h['title']}]({h['url']})" if h["url"] else h["title"]
-                            st.markdown(f"- `{h['tag']}` {link_txt} *({h['office']} · {h['date']})*")
-    else:
-        st.info(f"현재 거래대금 상위 30 안에 같은 업종이 {min_cnt}개 이상 모인 **상승 테마**가 없습니다.")
-
-    if bear_themes:
-        with st.expander(f"📉 하락 거래대금 쏠림 테마 ({len(bear_themes)}개 · 매수 주의)"):
-            st.caption("거래대금은 크지만 업종 전체가 하락 중인 투매·이탈 구간입니다.")
-            for th in bear_themes:
-                names_str = ", ".join(f"{x['name']}({x['chg']:+.1f}%)" for x in th["stocks"])
-                st.markdown(f"- **[{th['theme']}]** {th['count']}종목 · 평균 **{th['avg_chg']:+.1f}%** · 합계 {th['total_val_str']} — {names_str}")
-
-    # ---------------- 장전(08:40) 확인: 간밤 미국 동일 업종 마감 ----------------
-    st.markdown("### 🌅 장전(08:40) 필수 체크 · 간밤 미국 동일 업종 마감 현황")
-    st.caption("어제 고른 국내 테마와 같은 미국 섹터 ETF가 밤사이 플러스(+)로 마감했는지 확인하세요.")
-    us_sec = c_us_overnight()
-    if us_sec:
-        u_cols = st.columns(4)
-        for idx, u in enumerate(us_sec):
-            u_cols[idx % 4].metric(
-                f"{u['theme']} ({u['ticker']})",
-                f"{u['chg']:+.2f}%",
-                f"{u['desc']} · {u['date']}",
-                delta_color="normal",
-            )
-    else:
-        st.caption("미국 섹터 ETF 데이터를 불러오지 못했습니다.")
-
-    # ---------------- 5단계 제외 종목 & 전체 상위 30 ----------------
-    ex_l, ex_r = st.columns(2)
-    with ex_l:
-        with st.expander(f"⛔ 5단계 자동 제외 종목 & 최종 안전 체크 ({len(sc['excluded_danger'])}종목)"):
-            if sc["excluded_danger"]:
-                for x in sc["excluded_danger"]:
-                    st.markdown(f"- **{x['name']}** (`{x['code']}`) — {', '.join(x['danger_reasons'])} · 거래대금 {x['val_str']}")
+                st.dataframe(pd.DataFrame(t_rows), hide_index=True, width="stretch")
             else:
-                st.success("상위 30개 중 관리종목·거래정지·4일 연속 급등에 해당하는 종목은 현재 없습니다.")
-            st.warning(
-                "**매수 전 HTS/MTS 최종 1초 체크**: 종목명 옆에 **`투자경고` · `투자위험` · `단기과열`(30분 단일가)** "
-                "표시가 붙어 있다면 차트도 보지 말고 즉시 제외하세요."
+                st.caption("해당 종목이 없습니다.")
+
+    with c_r:
+        with st.expander("📘 테스타 트리플 이평선(5·25·75) 핵심 규칙 3줄 메모"):
+            st.markdown(
+                """
+1. **왜 사는가?** — 거래대금이 몰린 **5 > 25 > 75 정배열 우상향** 종목이 5일선 아래로 눌렸다가 **양봉 종가**로 5일선을 되찾았기 때문 *(음봉·75일선 이탈은 자동 제외)*.
+2. **어디서 파는가?** — 손절은 **눌림 직전 저점** 고정. 익절은 **손익비 3:1** *(앞선 저항대가 아래에 있으면 절반 먼저 정리)* 또는 **추적 손절**(+1R 오르면 손절선을 본전으로 이동 후 신고점마다 상승).
+3. **얼마나 사는가?** — `1회 최대 손실금 ÷ 손절폭(%)`으로 매수 금액을 맞춰 어느 종목에서 틀려도 손실 크기를 항상 동일하게 유지.
+"""
             )
 
-    with ex_r:
-        with st.expander(f"📋 1단계 거래대금 상위 {len(sc['top_stocks'])}개 전체 목록"):
-            all30 = pd.DataFrame(
-                [
-                    {
-                        "순위": x["rank"],
-                        "테마": x["theme"],
-                        "종목명": x["name"],
-                        "시장": x["market"],
-                        "현재가": f"{x['price']:,}원",
-                        "등락률": f"{x['chg']:+.1f}%",
-                        "거래대금": x["val_str"],
-                        "전일 활발": "✅" if x["was_active_yesterday"] else "-",
-                        "4일 누적": f"{x['cum_4d_pct']:+.1f}%",
-                    }
-                    for x in sc["top_stocks"]
-                ]
-            )
-            st.dataframe(all30, hide_index=True, width="stretch")
-
-    # ---------------- 🔔 매일 아침 장 초반 스마트폰 자동 알림 설정 & 테스트 ----------------
-    with st.expander("🔔 매일 아침 장 초반(08:45 · 09:06) 스마트폰 자동 알림 설정 & 테스트 발송"):
+    # ---------------- 🔔 스마트폰 자동 푸시 알림 설정 & 즉시 테스트 발송 ----------------
+    with st.expander("🔔 테스타 매수 타점 스마트폰 자동 알림 (기존 ntfy 연동 · 테스트 발송)"):
         st.markdown(
             """
-무료 웹 페이지(Streamlit)는 브라우저를 닫아두면 스스로 푸시 알림을 보낼 수 없지만,
-저장소에 함께 구축된 **GitHub Actions 무료 클라우드 스케줄러**를 켜두면 **컴퓨터가 꺼져 있어도 평일 매일 아침 08:45(장전) · 09:06(장초반)**에 스마트폰으로 분석 결과가 자동 발송됩니다!
+GitHub Actions 클라우드 스케줄러가 **컴퓨터가 꺼져 있어도 평일 매일 자동으로** 국내 거래대금 상위 정배열 매수 타점을 스캔해 등록하신 스마트폰(`NTFY_TOPIC`)으로 푸시 알림을 보냅니다!
+- **오전 09:20 KST**: 장 초반 거래대금 유입 + 전일 눌림 종목 양봉 돌파 포착
+- **오후 13:30 KST**: 오후장 수급 집중 정배열 타점 중간 점검
+- **오후 15:10 KST (핵심)**: 장 마감 20분 전 **양봉 종가 매수 확정** 골든타임 알림
 """
         )
-        ch_pick = st.radio(
-            "알림 받을 채널 선택",
-            ["📱 ntfy.sh 무료 스마트폰 푸시 (가장 간편 · 추천)", "💬 Discord 웹훅", "✈️ Telegram 봇"],
-            horizontal=True,
-            key="alert_ch",
+        sc_for_alert = sc if sc is not None else c_testa_kr(int(sess["recommended_min_eok"]), 80)
+        alert_title, alert_body = format_testa_alert_text(
+            sc_for_alert, account_krw=account_krw, risk_budget_pct=float(risk_budget)
         )
-        alert_title, alert_body = format_morning_alert_text(sc, us_sectors=us_sec)
 
+        ch_pick = st.radio(
+            "테스트 알림 채널",
+            ["📱 ntfy.sh 푸시", "💬 Discord 웹훅", "✈️ Telegram 봇"],
+            horizontal=True,
+            key="testa_alert_ch",
+        )
         if ch_pick.startswith("📱"):
             ntfy_topic = st.text_input(
-                "나만의 ntfy 토픽 이름 (영문·숫자 조합, 남들이 모르게 고유하게 지으세요)",
-                placeholder="예: yunsu-signaldesk-9482",
-                key="alert_ntfy_topic",
+                "ntfy 토픽 이름 (GitHub Secret에 이미 자동 등록되어 있습니다)",
+                placeholder="테스트 발송 시 본인 ntfy 토픽 이름 입력",
+                key="testa_ntfy_topic",
             )
-            st.caption(
-                "1) 스마트폰에 무료 **ntfy** 앱 설치 → 위 토픽 이름 구독  \n"
-                "2) 아래 **테스트 알림 보내기**로 즉시 수신 확인  \n"
-                "3) 매일 자동 수신: GitHub 저장소 `Settings → Secrets and variables → Actions → New repository secret`에서 "
-                "이름 `NTFY_TOPIC`, 값에 위 토픽 이름을 등록하면 끝!"
-            )
-            if st.button("📨 지금 내 폰으로 테스트 브리핑 보내기", type="primary", key="btn_test_ntfy"):
+            if st.button("📨 지금 내 폰으로 테스타 타점 테스트 알림 보내기", type="primary", key="btn_testa_ntfy"):
                 ok, msg = send_push_notification("ntfy", alert_title, alert_body, ntfy_topic=ntfy_topic)
                 (st.success if ok else st.error)(msg)
         elif ch_pick.startswith("💬"):
-            dc_wh = st.text_input("Discord Webhook URL", type="password", key="alert_dc_wh")
-            st.caption("GitHub Secret 이름: `DISCORD_WEBHOOK` 으로 등록하면 평일 08:45 · 09:06 자동 발송됩니다.")
-            if st.button("📨 지금 Discord로 테스트 브리핑 보내기", type="primary", key="btn_test_dc"):
+            dc_wh = st.text_input("Discord Webhook URL", type="password", key="testa_dc_wh")
+            if st.button("📨 지금 Discord로 테스트 알림 보내기", type="primary", key="btn_testa_dc"):
                 ok, msg = send_push_notification("discord", alert_title, alert_body, discord_webhook=dc_wh)
                 (st.success if ok else st.error)(msg)
         else:
             tc1, tc2 = st.columns(2)
-            tg_tok = tc1.text_input("Telegram Bot Token", type="password", key="alert_tg_tok")
-            tg_cid = tc2.text_input("Telegram Chat ID", key="alert_tg_cid")
-            st.caption("GitHub Secret 이름: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` 등록 시 평일 08:45 · 09:06 자동 발송됩니다.")
-            if st.button("📨 지금 Telegram으로 테스트 브리핑 보내기", type="primary", key="btn_test_tg"):
+            tg_tok = tc1.text_input("Telegram Bot Token", type="password", key="testa_tg_tok")
+            tg_cid = tc2.text_input("Telegram Chat ID", key="testa_tg_cid")
+            if st.button("📨 지금 Telegram으로 테스트 알림 보내기", type="primary", key="btn_testa_tg"):
                 ok, msg = send_push_notification(
                     "telegram", alert_title, alert_body, telegram_token=tg_tok, telegram_chat_id=tg_cid
                 )
@@ -1904,8 +2038,8 @@ def _render_active_page():
         st.rerun(scope="app")
     if page == "오늘의 추천 종목":
         render_recommender()
-    elif page == "장초반 수급·대장주":
-        render_songchard()
+    elif page == "테스타 이평선 매매":
+        render_testa_ma()
     elif page == "시장 분위기":
         render_macro()
     elif page == "유망 테마":
