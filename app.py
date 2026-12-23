@@ -1317,19 +1317,22 @@ def render_testa_ma():
             )
 
     # ---------------- 🔔 스마트폰 자동 푸시 알림 설정 & 즉시 테스트 발송 ----------------
-    with st.expander("🔔 테스타 매수 타점 스마트폰 자동 알림 (기존 ntfy 연동 · 테스트 발송)"):
+    with st.expander("🔔 테스타 매수 타점 스마트폰 자동 알림 (국장 09:30 · 미장 00:00 KST)"):
         st.markdown(
             """
-GitHub Actions 클라우드 스케줄러가 **컴퓨터가 꺼져 있어도 평일 매일 자동으로** 국내 거래대금 상위 정배열 매수 타점을 스캔해 등록하신 스마트폰(`NTFY_TOPIC`)으로 푸시 알림을 보냅니다!
-- **오전 09:20 KST**: 장 초반 거래대금 유입 + 전일 눌림 종목 양봉 돌파 포착
-- **오후 13:30 KST**: 오후장 수급 집중 정배열 타점 중간 점검
-- **오후 15:10 KST (핵심)**: 장 마감 20분 전 **양봉 종가 매수 확정** 골든타임 알림
+GitHub Actions 클라우드 스케줄러가 **컴퓨터가 꺼져 있어도 평일 매일 2회 자동으로** 거래대금이 몰린 정배열 매수 타점을 스캔해 스마트폰(`NTFY_TOPIC`)으로 푸시 알림을 보냅니다!
+- **🇰🇷 국장 알림 — 평일 오전 09:30 KST**: 국내 정규장 개장(09:00) 후 초반 추세·거래대금이 잡힌 시점에 국내 상위 80종목 스캔 발송
+- **🇺🇸 미장 알림 — 평일 밤 24:00 (화–토 00:00 KST)**: 미국 정규장 개장 후 추세가 확인된 시점에 미국 주요 종목 실시간 스캔 발송 *(겨울철 개장 30분 후 · 서머타임 개장 1시간 30분 후)*
 """
         )
-        sc_for_alert = sc if sc is not None else c_testa_kr(int(sess["recommended_min_eok"]), 80)
-        alert_title, alert_body = format_testa_alert_text(
-            sc_for_alert, account_krw=account_krw, risk_budget_pct=float(risk_budget)
-        )
+        if sc is not None:
+            alert_title, alert_body = format_testa_alert_text(
+                sc, account_krw=account_krw, risk_budget_pct=float(risk_budget), is_us=False
+            )
+        else:
+            alert_title, alert_body = format_testa_alert_text(
+                sc_us, account_krw=account_krw, risk_budget_pct=float(risk_budget), is_us=True
+            )
 
         ch_pick = st.radio(
             "테스트 알림 채널",
